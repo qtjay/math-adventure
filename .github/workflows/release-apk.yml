@@ -65,5 +65,4 @@ jobs:
           fi
           gh release create "$TAG" release/math-adventure.apk \
             --title "算术大冒险 $TAG" \
-            --notes "自动构建：Web 资源同步 + Capacitor 6 / Android SDK 34 / JDK 17 编译的 debug APK（可直接安装自测）。" \
-            --generate-notes
+            --notes "自动构建：Web 资源同步 + Capacitor 6 / Android SDK 34 / JDK 17 编译的 debug APK（可直接安装自测）。"
