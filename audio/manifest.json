@@ -1,0 +1,103 @@
+{
+  "voices": {
+    "correct": "zh-CN-XiaoxiaoNeural",
+    "combo": "zh-CN-XiaoxiaoNeural",
+    "perfect": "zh-CN-XiaoxiaoNeural",
+    "levelup": "zh-CN-YunxiNeural",
+    "achieve": "zh-CN-YunxiNeural",
+    "lucky": "zh-CN-XiaoxiaoNeural",
+    "wrong": "zh-CN-XiaoyiNeural",
+    "end": "zh-CN-XiaoxiaoNeural",
+    "travel_arrive": "zh-CN-XiaoxiaoNeural"
+  },
+  "lines": {
+    "correct": [
+      "答对啦！太棒了！",
+      "完全正确！继续前进！",
+      "漂亮！你真厉害！",
+      "答对了！你是最棒的！"
+    ],
+    "combo": [
+      "连击！势不可挡！",
+      "火力全开！太强啦！",
+      "连连答对！超厉害！"
+    ],
+    "perfect": [
+      "满分通关！你是冠军！",
+      "全部答对！无敌啦！",
+      "完美！为你骄傲！"
+    ],
+    "levelup": [
+      "升级啦！越来越强！",
+      "恭喜升级！向更高目标进发！"
+    ],
+    "achieve": [
+      "成就解锁！太厉害啦！",
+      "新成就！恭喜你！"
+    ],
+    "lucky": [
+      "中奖啦！运气真好！",
+      "翻到好礼！恭喜你！"
+    ],
+    "wrong": [
+      "没关系，下次一定行！",
+      "别灰心，再试一次！",
+      "差一点点，继续加油！"
+    ],
+    "end": [
+      "练习完成！辛苦啦！",
+      "本次结束，休息一下！"
+    ],
+    "travel_arrive": [
+      "到达新城市！太棒了！",
+      "又解锁一座城！厉害！",
+      "欢迎来到新地方！"
+    ]
+  },
+  "files": {
+    "correct": [
+      "correct_1.mp3",
+      "correct_2.mp3",
+      "correct_3.mp3",
+      "correct_4.mp3"
+    ],
+    "combo": [
+      "combo_1.mp3",
+      "combo_2.mp3",
+      "combo_3.mp3"
+    ],
+    "perfect": [
+      "perfect_1.mp3",
+      "perfect_2.mp3",
+      "perfect_3.mp3"
+    ],
+    "levelup": [
+      "levelup_1.mp3",
+      "levelup_2.mp3"
+    ],
+    "achieve": [
+      "achieve_1.mp3",
+      "achieve_2.mp3"
+    ],
+    "lucky": [
+      "lucky_1.mp3",
+      "lucky_2.mp3"
+    ],
+    "wrong": [
+      "wrong_1.mp3",
+      "wrong_2.mp3",
+      "wrong_3.mp3"
+    ],
+    "end": [
+      "end_1.mp3",
+      "end_2.mp3"
+    ],
+    "travel_arrive": [
+      "travel_arrive_1.mp3",
+      "travel_arrive_2.mp3",
+      "travel_arrive_3.mp3"
+    ]
+  },
+  "rate": "+15%",
+  "pitch": "+10Hz"
+}

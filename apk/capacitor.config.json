@@ -1,0 +1,12 @@
+{
+  "appId": "cn.workbuddy.mathadventure",
+  "appName": "算术大冒险",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}
