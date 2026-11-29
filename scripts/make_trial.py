@@ -94,7 +94,7 @@ inject = r'''/* ===== 试用页：注入「已学习」演示数据 + 每次恢�
        wrongCount:1,mastery:70,lastWrongAt:now-5*DAY,nextReviewAt:now-1*DAY,mastered:false,lastAnswer:"12",reason:"进位漏了"}
     ];
     return {profile:p,records:recs,mistakes:mistakes,plans:[
-      {id:"trial_plan_1",name:"两位数加减",cond:{ops:["+","-"],count:10,digits:2,difficulty:1,qtype:"input",timeLimit:0,carry:true,borrow:true,exactDivision:true},createdAt:now-4*DAY}
+      {id:"trial_plan_1",name:"两位数加减",cond:{ops:["+","-"],count:20,digits:2,difficulty:1,qtype:"input",timeLimit:0,carry:true,borrow:true,exactDivision:true},createdAt:now-4*DAY}
     ],defaultPlanId:"trial_plan_1",lastCondition:null,createdAt:now-30*DAY};
   }
   try{

@@ -231,7 +231,8 @@ input[type=range]{width:100%;accent-color:var(--brand);height:32px}
 .toast{background:rgba(43,42,51,.94);color:#fff;padding:11px 18px;border-radius:14px;font-size:13px;font-weight:700;box-shadow:var(--shadow);animation:tin .3s;display:flex;align-items:center;gap:8px}
 .toast.gold{background:linear-gradient(135deg,#FFB347,#FF8A4C)}
 @keyframes tin{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
-.mask{position:fixed;inset:0;background:rgba(30,29,40,.5);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px;animation:fade .2s}
+#modalHost{position:absolute;inset:0;z-index:100;pointer-events:none}
+.mask{position:absolute;inset:0;background:rgba(30,29,40,.5);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px;pointer-events:auto;animation:fade .2s}
 .modal{background:var(--card);border-radius:24px;padding:22px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.2);text-align:center;animation:mup .3s;max-height:86vh;overflow-y:auto}
 @keyframes mup{from{transform:scale(.85) translateY(20px);opacity:0}to{transform:none;opacity:1}}
 .modal h3{margin:8px 0 6px;font-size:20px;font-weight:900}
@@ -368,22 +369,18 @@ body.focus .redeem-banner{animation:none}
       <div class="tb-sp"></div>
       <div class="tb-chip" style="background:var(--brand-l);color:var(--brand-d)" title="总星星（累计）"><span>⭐</span><span id="tbStars">总 0</span></div>
       <div class="tb-chip" title="今日星星"><span>🌟</span><span id="tbToday">今 +0</span></div>
-      <div class="tb-chip" id="tbGiftWrap" style="background:var(--green-l);color:#1E8A5E" title="距离下一个实物奖品"><span>🎁</span><span id="tbGift">设置奖品</span></div>
-      <button class="tb-icon" id="btnSound" aria-label="音效">🔊</button>
-      <button class="tb-icon" id="btnFocus" aria-label="专注模式">🎯</button>
-      <button class="tb-icon" id="btnVoice" aria-label="语音鼓励">🗣️</button>
     </header>
 
     <main class="main" id="main"><div class="main-inner" id="view"></div></main>
   </div>
 
   <nav class="bottomnav" id="bnNav"></nav>
+  <div id="modalHost"></div>
 </div>
 
 <div id="toast"></div>
 <canvas id="confetti"></canvas>
 <canvas id="fireworks" class="fireworks-canvas"></canvas>
-<div id="modalHost"></div>
 
 <script>
 "use strict";
@@ -1842,7 +1839,7 @@ function pickReviewMistakes(cond,limit){
   });
 }
 function genQuestions(cond,count){
-  count=count||10;
+  count=count||20;
   var rev=pickReviewMistakes(cond,Math.min(4,Math.max(1,Math.round(count*0.2))));
   var list=[],seen={},guard=0;
   rev.forEach(function(q){seen[q.expr||(q.op+"|"+q.a+"|"+q.b)]=1;if(q.qtype==="choice")q.options=makeOptions(q)});
@@ -2049,16 +2046,8 @@ function updateHeader(){
   var giftLeft=Math.max(0,giftCost-giftProg);
   var tbStars=$("#tbStars");if(tbStars)tbStars.textContent="总 "+totalStars.toLocaleString();
   var tbToday=$("#tbToday");if(tbToday)tbToday.textContent="今 +"+todayStars;
-  var tbGift=$("#tbGift"),tbGiftWrap=$("#tbGiftWrap");
-  if(tbGift){
-    if(gift){
-      tbGift.textContent=giftLeft>0?("还差 "+giftLeft+"⭐"):"可兑换 🎉";
-      if(tbGiftWrap)tbGiftWrap.title=giftLeft>0?("还差 "+giftLeft+"⭐ 解锁「"+gift.name+"」"):("「"+gift.name+"」已攒够 "+giftCost+"⭐，可以兑换啦");
-    }else{
-      tbGift.textContent="设置奖品";
-      if(tbGiftWrap)tbGiftWrap.title="请家长在后台设置实物奖品";
-    }
-  }
+  /* 第17期：顶栏「可兑换」控件已移除；兑换状态改在家长后台只读展示。
+     gift / giftProg / giftCost / giftLeft 仍供侧栏礼物进度条使用，故保留计算。 */
   var sbStars=$("#sbStars");if(sbStars)sbStars.textContent=totalStars.toLocaleString();
   var sbToday=$("#sbToday");if(sbToday)sbToday.textContent="今日星星 +"+todayStars+"⭐";
   var sbGift=$("#sbGift"),sbGiftBar=$("#sbGiftBar");
@@ -2072,9 +2061,7 @@ function updateHeader(){
   }
   $("#sbLevel").textContent="Lv."+p.level;
   $("#sbBar").style.width=(xpInLevel(p.xp)/300*100)+"%";
-  $("#btnSound").textContent=p.muted?"🔇":"🔊";
-  $("#btnFocus").textContent=p.focusMode?"🎯":"✨";
-  $("#btnVoice").textContent=p.voice?"🗣️":"🤫";
+  /* 第17期：音效 / 动画 / 语音按钮已移入家长后台，顶栏不再同步图标 */
   $("#tbTitle").textContent=pageTitle(curPage);
   document.body.classList.toggle("focus",p.focusMode);
 }
@@ -2108,7 +2095,7 @@ function startSession(cond,mode,mistakes){
   if(mode==="review"){
     qs=mistakes.map(function(m){return {op:m.op,a:m.a,b:m.b,ans:m.ans,remainder:m.remainder,difficulty:m.difficulty,qtype:"input",kp:m.kp,expr:m.expr||(m.a+" "+m.op+" "+m.b),_m:m}});
   }else{
-    qs=genQuestions(cond,cond.count||10);
+    qs=genQuestions(cond,cond.count||20);
   }
   SESSION={
     mode:mode||"normal",cond:cond,questions:qs,index:0,score:0,combo:0,maxCombo:0,
@@ -2267,20 +2254,21 @@ function petSvg(st){
 
 /* ---------- 视图：出题设置 ---------- */
 VIEWS_setup=function(){
-  var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],10));
+  var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   var n=c.termCount===3?3:2;
   var h="";
   h+='<div class="sec-title">🎯 出题设置 <span class="st-sub">设定题目范围与规则</span></div>';
   h+='<input type="hidden" id="cTermCount" value="'+n+'">';
-  /* ===== 第15期：家长设置 + 保存方案 全宽置顶 ===== */
-  h+='<div class="card"><div class="label">👨‍👩‍👧 家长设置 · 保存方案</div>';
-  h+='<div class="tiny muted" style="margin-bottom:6px">每日目标</div>'
+  /* ===== 第17期：家长设置拆成两张独立卡片（每日目标 / 保存出题方案），视觉上明确分组 ===== */
+  h+='<div class="card"><div class="label">🎯 每日目标</div>'
     +'<div class="row" style="gap:10px"><input type="number" id="dailyGoalInput" value="'+((S.profile&&S.profile.dailyGoal)||100)+'" min="20" max="200" style="width:100px;flex:none"><span class="muted small">题/天（20-200）</span>'
     +'<button class="btn sm primary" data-act="saveGoal">保存</button></div>'
-    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油、食物，并解锁虚拟奖品兑换</div>';
-  h+='<div class="divider"></div><div class="label">保存出题方案</div>'
+    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油、食物，并解锁虚拟奖品兑换</div></div>';
+  h+='<div class="card"><div class="label">💾 保存出题方案</div>'
     +'<div class="row" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16"><button class="btn sm blue" data-act="savePlan">保存方案</button></div>'
-    +'<label class="tiny muted" style="display:flex;align-items:center;gap:6px;margin-bottom:8px"><input type="checkbox" id="planDefault" style="width:auto"> ⭐ 同时设为默认方案</label>'
+    +'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
+    +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">'
+    +'<label class="tiny muted" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="planDefault" style="width:auto"> ⭐ 同时设为默认方案</label>'
     +'<div class="tiny muted" data-default-tip style="margin-bottom:8px">'+defaultPlanTipHtml()+'</div>'
     +'<div id="planList">'+planListHtml()+"</div></div>";
   h+='<div class="cols"><div>';
@@ -2328,16 +2316,9 @@ VIEWS_setup=function(){
   h+='<div class="divider"></div><div class="label">答题方式</div><div class="opts" id="qtOpts">'
     +'<button class="opt'+(c.qtype==="input"?" on":"")+'" data-qt="input">⌨️ 输入答案</button>'
     +'<button class="opt'+(c.qtype==="choice"?" on":"")+'" data-qt="choice">🔘 四选一</button></div>';
-  h+='<div class="divider"></div><div class="label">题量：<b id="cntLabel">'+c.count+"</b> 题</div>"
-    +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">';
   h+='<div class="divider"></div><div class="label">限时</div><div class="opts" id="timeOpts">'
     +[[0,"不限时"],[60,"1 分钟"],[180,"3 分钟"],[300,"5 分钟"],[600,"10 分钟"]].map(function(t){return '<button class="opt'+(c.timeLimit===t[0]?" on":"")+'" data-time="'+t[0]+'" style="font-size:12px">'+t[1]+"</button>"}).join("")+"</div></div>";
-  /* 第15期：家长设置 + 保存方案已移到页面最顶部（全宽），此处不再重复 */
-  /* ===== 右列 3：趣味与鼓励 ===== */
-  h+='<div class="card"><div class="label">🎨 趣味与鼓励</div>'
-    +prefSw("voice","🗣️ 语音鼓励",S.profile.voice)
-    +prefSw("vehAnim","🚗 交通工具动画",S.profile.vehAnim)
-    +'<div class="tiny muted" style="margin-top:8px">语音鼓励用朗读方式表扬小朋友；交通工具动画会在答对、连击等时刻出现</div></div>';
+  /* 第17期：「趣味与鼓励」卡已移入家长后台「显示与声音」卡 */
   h+='</div></div>';
   /* ===== 全宽开始按钮（移到最底部，更醒目） ===== */
   h+='<button class="btn primary block" data-act="start" style="min-height:58px;font-size:17px;margin-top:14px">🚀 开始练习</button>';
@@ -2348,6 +2329,28 @@ VIEWS_setup=function(){
 
 function sw(id,label,on){return '<div class="switch"><span class="small">'+label+'</span><div class="sw'+(on?" on":"")+'" data-sw="'+id+'"><i></i></div></div>'}
 function prefSw(id,label,on){return '<div class="switch"><span class="small">'+label+'</span><div class="sw'+(on?" on":"")+'" data-pref="'+id+'"><i></i></div></div>'}
+/* 第17期：显示与声音偏好开关（家长后台）。data-pref 直接用 profile 字段名：
+   muted / focusMode / voice / vehAnim。muted 与 focusMode 为「反逻辑」字段
+   （字段为 true 表示功能关闭），开关显示为「开」应对应 !字段值。 */
+function prefOn(id){
+  var p=S.profile;
+  return (id==="muted"||id==="focusMode")?!p[id]:!!p[id];
+}
+function bindPrefSwitches(){
+  document.querySelectorAll("[data-pref]").forEach(function(b){
+    b.onclick=function(){
+      var id=b.getAttribute("data-pref"),p=S.profile;
+      p[id]=!p[id];                       /* 统一翻转底层字段 */
+      var on=prefOn(id);                  /* 再按反逻辑换算成开关显示状态 */
+      b.classList.toggle("on",on);
+      save();updateHeader();SFX.click();
+      document.body.classList.toggle("focus",!!p.focusMode);
+      if(id==="voice"&&p.voice)speak("correct");
+      if(id==="muted"&&!p.muted)SFX.correct();
+      toast(on?"已开启":"已关闭");
+    };
+  });
+}
 /* 第15期：默认出题方案。首页「开始练习」直接套用；设置页仍按当前界面设置出题 */
 function defaultPlan(){
   if(!S||!S.defaultPlanId||!Array.isArray(S.plans))return null;
@@ -2356,7 +2359,7 @@ function defaultPlan(){
 }
 function defaultCond(){
   var p=defaultPlan();
-  return p?normalizeCond(Object.assign({},p.cond)):normalizeCond(S.lastCondition||condFromGrade(GRADES[0],10));
+  return p?normalizeCond(Object.assign({},p.cond)):normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
 }
 function defaultPlanTipHtml(){
   var p=defaultPlan();
@@ -2403,7 +2406,7 @@ function planListHtml(){
 }
 function condFromGrade(g,count){
   return {grade:g.id,ops:g.ops.slice(),min:g.min,max:g.max,digits:g.id<=1?1:(g.id<=2?2:(g.id<=4?3:4)),
-    carry:g.carry,borrow:g.borrow,exactDivision:true,difficulty:g.difficulty,count:count||10,qtype:"input",timeLimit:0,
+    carry:g.carry,borrow:g.borrow,exactDivision:true,difficulty:g.difficulty,count:count||20,qtype:"input",timeLimit:0,
     /* 第9期新增：运算数个数 / 逐位范围 / 逐位运算符 / 专项数字 */
     termCount:2,ranges:[{min:g.min,max:g.max},{min:g.min,max:g.max},{min:g.min,max:g.max}],
     opSlots:[g.ops.slice(),g.ops.slice()],focusNum:0,ansMin:0,ansMax:0};
@@ -2412,7 +2415,7 @@ function condFromGrade(g,count){
 function normalizeCond(c){
   c=c||{};
   /* 第15期：老方案/老存档/演示数据可能缺题量与答题方式，补齐避免默认方案出 0 题 */
-  if(!c.count)c.count=10;
+  if(!c.count)c.count=20;
   if(!c.qtype)c.qtype="input";
   if(c.timeLimit==null)c.timeLimit=0;
   if(!Array.isArray(c.ops)||!c.ops.length)c.ops=["+","-"];
@@ -2437,14 +2440,14 @@ function normalizeCond(c){
   return c;
 }
 function readCond(){
-  var c=S.lastCondition||condFromGrade(GRADES[0],10);
+  var c=S.lastCondition||condFromGrade(GRADES[0],20);
   c=Object.assign({},c);
   c.ops=window._cOps?window._cOps.slice():c.ops.slice();
   /* 第12期：数字位数 / 难度系数设置项已删，不再从 UI 读取 */
   c.qtype=window._cQt||c.qtype;c.timeLimit=(window._cTime===undefined?c.timeLimit:window._cTime);
   c.carry=!!window._cSw.carry;c.borrow=!!window._cSw.borrow;c.exactDivision=window._cSw.exactDivision!==false;
   /* 第10期：全局最小/最大数控件已删除，min/max 由下方「每个运算数的范围」第 1 项派生 */
-  c.count=parseInt($("#cCount").value,10)||10;
+  c.count=parseInt($("#cCount").value,10)||20;
   /* 第9期：运算数个数 / 逐位范围 / 逐位运算符 / 专项数字 */
   var tc=$("#cTermCount")?parseInt($("#cTermCount").value,10):(window._cTerm||2);
   c.termCount=(tc===3)?3:2;
@@ -3205,6 +3208,20 @@ VIEWS_parent=function(){
     +'<button class="btn sm primary" data-nav="setup">⚙️ 出题设置</button>'
     +'<button class="btn sm ghost" data-nav="stats">📊 详细统计</button></div>'
     +'<div class="tiny muted" style="margin-top:8px">当前每日目标：'+(p.dailyGoal||100)+' 题（在「出题设置」里修改）</div></div>';
+  /* 第17期：顶栏 4 控件移入家长后台 —— 显示与声音开关 + 可兑换状态只读提示 */
+  var gp=pickGiftTarget(p),gpState;
+  if(!gp){gpState="请家长在后台设置实物奖品"}
+  else{
+    var gpLeft=Math.max(0,prizeCost(gp)-prizeProgress(gp,p));
+    gpState=gpLeft>0?("还差 "+gpLeft+"⭐ 解锁「"+esc(gp.name)+"」"):("「"+esc(gp.name)+"」已攒够，可兑换 🎉");
+  }
+  h+='<div class="card"><div class="sec-title">🎛️ 显示与声音 <span class="st-sub">由家长统一开关</span></div>'
+    +prefSw("muted","🔊 音效",prefOn("muted"))
+    +prefSw("focusMode","✨ 动画特效",prefOn("focusMode"))
+    +prefSw("voice","🗣️ 语音鼓励",prefOn("voice"))
+    +prefSw("vehAnim","🚗 交通工具动画",prefOn("vehAnim"))
+    +'<div class="divider"></div><div class="tiny muted">🎁 可兑换状态：<b>'+gpState+'</b></div>'
+    +'<div class="tiny muted" style="margin-top:6px">开关即时生效；关闭动画特效等同于开启专注模式</div></div>';
   /* 每日奖品说明（系统自动发放，无需设置） */
   h+='<div class="card"><div class="sec-title">🎁 每日奖品说明 <span class="st-sub">达标自动发放</span></div>'
     +'<div class="tiny muted" style="line-height:1.9">系统每日达标自动发放（无需设置）：<br>'
@@ -3374,9 +3391,10 @@ BIND.parent=function(){
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
   });
+  bindPrefSwitches();   /* 第17期：家长后台「显示与声音」开关 */
 };
 BIND.setup=function(){
-  var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],10));
+  var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   S.lastCondition=c;
   window._cOps=c.ops.slice();window._cQt=c.qtype;   /* 第12期：不再有 _cDig/_cDiff */
   window._cTime=c.timeLimit;window._cSw={carry:c.carry,borrow:c.borrow,exactDivision:c.exactDivision!==false};
@@ -3409,11 +3427,7 @@ BIND.setup=function(){
   document.querySelectorAll("[data-sw]").forEach(function(b){b.onclick=function(){
     var id=b.getAttribute("data-sw");window._cSw[id]=!window._cSw[id];b.classList.toggle("on",window._cSw[id]);SFX.click();
   }});
-  document.querySelectorAll("[data-pref]").forEach(function(b){b.onclick=function(){
-    var k=b.getAttribute("data-pref");S.profile[k]=!S.profile[k];b.classList.toggle("on",S.profile[k]);save();updateHeader();SFX.click();
-    if(k==="voice"&&S.profile.voice)speak("correct");
-    toast(S.profile[k]?"已开启":"已关闭");
-  }});
+  bindPrefSwitches();   /* 第17期：统一的 data-pref 处理（含 muted / focusMode 反逻辑） */
   bindPlanList();   /* 第15期：使用 / 设为默认 / 删除统一绑定 */
   bindCommon();
 };
@@ -3504,7 +3518,7 @@ function handleAct(act,btn){
     case "quitYes":clearInterval(timerHandle);SESSION=null;closeModal();go("home");break;
     case "closeModal":closeModal();break;
     case "again":
-      var last=S.lastCondition||condFromGrade(GRADES[0],10);
+      var last=S.lastCondition||condFromGrade(GRADES[0],20);
       startSession(normalizeCond(last),"normal");break;
     case "reviewAll":case "reviewDue":
       var list=act==="reviewDue"?S.mistakes.filter(function(m){return !m.mastered&&m.nextReviewAt<=Date.now()}):S.mistakes.filter(function(m){return !m.mastered});
@@ -3545,11 +3559,7 @@ function buyItem(id){
   SFX.coin();save();updateHeader();go("rewards");
   toast("🎉 兑换成功：" +it.name);
 }
-/* ---------- 顶部按钮 ---------- */
-$("#btnSound").onclick=function(){S.profile.muted=!S.profile.muted;save();updateHeader();if(!S.profile.muted)SFX.correct();toast(S.profile.muted?"🔇 音效已关闭":"🔊 音效已开启")};
-$("#btnFocus").onclick=function(){S.profile.focusMode=!S.profile.focusMode;save();updateHeader();toast(S.profile.focusMode?"🎯 专注模式：已关闭动画特效":"✨ 已恢复动画特效")};
-$("#btnVoice").onclick=function(){S.profile.voice=!S.profile.voice;save();updateHeader();if(S.profile.voice)speak("correct");toast(S.profile.voice?"🗣️ 语音鼓励已开启":"🤫 语音鼓励已关闭")};
-
+/* 第17期：顶部音效 / 动画 / 语音按钮已移除，改由家长后台「显示与声音」开关控制（见 bindPrefSwitches） */
 /* ---------- 启动 ---------- */
 load();
 /* ===== 演示数据注入（仅 map-preview.html） ===== */
