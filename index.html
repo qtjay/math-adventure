@@ -232,9 +232,14 @@ input[type=range]{width:100%;accent-color:var(--brand);height:32px}
 .toast.gold{background:linear-gradient(135deg,#FFB347,#FF8A4C)}
 @keyframes tin{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
 #modalHost{position:absolute;inset:0;z-index:100;pointer-events:none}
-.mask{position:absolute;inset:0;background:rgba(30,29,40,.5);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px;pointer-events:auto;animation:fade .2s}
-.modal{background:var(--card);border-radius:24px;padding:22px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.2);text-align:center;animation:mup .3s;max-height:86vh;overflow-y:auto}
+.mask{position:absolute;inset:0;background:rgba(30,29,40,.5);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px;pointer-events:auto}
+.modal{background:var(--card);border-radius:24px;padding:22px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.2);text-align:center;max-height:86vh;overflow-y:auto}
 @keyframes mup{from{transform:scale(.85) translateY(20px);opacity:0}to{transform:none;opacity:1}}
+/* 第18期：弹窗禁用 CSS 动画。实测 22101316C(Chrome130) WebView 动画结束后不提交终帧，
+   from 帧的 transform/opacity 会残留在合成层：mask 下移 8px、密码弹窗中心偏移 25px，
+   且 opacity 卡在 0 会导致弹窗不可见。故 .mask / .modal 均不使用 animation，
+   保证两机精确居中；@keyframes fade 仍供 .page 使用，@keyframes mup 暂留兼容不再引用。
+   body.focus 与 prefers-reduced-motion 规则保持不变，对其它动画元素继续生效。 */
 .modal h3{margin:8px 0 6px;font-size:20px;font-weight:900}
 .modal .mi{font-size:52px}
 .modal p{color:var(--ink-2);font-size:13px;margin:0 0 16px}
