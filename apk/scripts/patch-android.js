@@ -5,6 +5,7 @@
    4. 允许横竖屏自由切换（平板横屏 / 手机竖屏两套界面）
    5. 屏幕旋转不重建 Activity（避免答题状态丢失）
    6. 关闭明文流量、允许备份等细节
+   7. 底部导航内缩：内缩到系统导航栏之上（decorFits 默认 / insets 兜底，修复三键导航遮挡）
    可重复运行，幂等。 */
 "use strict";
 const fs = require("fs");
@@ -15,6 +16,12 @@ const APK_DIR = path.resolve(__dirname, "..");
 const ANDROID = path.join(APK_DIR, "android");
 const RES = path.join(ANDROID, "app", "src", "main", "res");
 const MANIFEST = path.join(ANDROID, "app", "src", "main", "AndroidManifest.xml");
+
+/* 底部导航内缩策略（构建时切换，无需改代码）：
+   decorFits —— 方案A：WindowCompat.setDecorFitsSystemWindows(true)，让系统内缩（默认，改动最小）
+   insets    —— 方案B：EdgeToEdge.enable + insets listener 手动 padding（MIUI/Android15 强制 edge-to-edge 时的兜底）
+   切换方式：构建时设置环境变量 MATH_NAV_INSET_MODE=insets（Windows: set MATH_NAV_INSET_MODE=insets）。 */
+const NAV_INSET_MODE = process.env.MATH_NAV_INSET_MODE || "decorFits";
 
 /* ---------- 极简 PNG 编码器 ---------- */
 function crc32(buf) {
@@ -227,6 +234,115 @@ function patchManifest() {
   fs.writeFileSync(MANIFEST, s);
 }
 
+/* ---------- 底部导航内缩补丁 ----------
+   根因：Android WebView 里 env(safe-area-inset-bottom) 恒为 0，
+   .bottomnav{position:fixed;bottom:0} 会落到系统三键导航栏后面被盖住。
+   两种模式（由顶部 NAV_INSET_MODE 控制）：
+   decorFits —— 方案A：显式 WindowCompat.setDecorFitsSystemWindows(true) 让系统内缩（默认，改动最小）。
+   insets    —— 方案B：EdgeToEdge.enable + ViewCompat.setOnApplyWindowInsetsListener
+                手动把系统栏 inset 作为 padding 加到内容根 View（MIUI/Android15 强制 edge-to-edge 的兜底）。
+   两种模式均幂等注入，可重复运行。 */
+function findFile(dir, name) {
+  if (!fs.existsSync(dir)) return null;
+  let found = null;
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d)) {
+      const p = path.join(d, entry);
+      const st = fs.statSync(p);
+      if (st.isDirectory()) walk(p);
+      else if (entry === name) found = p;
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+function patchMainActivity(androidRoot, mode) {
+  const root = androidRoot || ANDROID;
+  const useMode = mode || NAV_INSET_MODE;
+  if (useMode !== "decorFits" && useMode !== "insets") {
+    console.error("  ! 非法底部导航内缩模式: " + useMode + "（仅支持 decorFits | insets），跳过");
+    return;
+  }
+
+  const javaDir = path.join(root, "app", "src", "main", "java");
+  const mainFile = findFile(javaDir, "MainActivity.java");
+  if (!mainFile) { console.log("  ! 未找到 MainActivity.java，跳过底部导航内缩补丁"); return; }
+
+  let s = fs.readFileSync(mainFile, "utf8");
+
+  // 幂等：本模式已注入则跳过
+  const marker = useMode === "decorFits" ? "setDecorFitsSystemWindows" : "setOnApplyWindowInsetsListener";
+  if (s.indexOf(marker) >= 0) {
+    console.log("  + MainActivity 已含「" + useMode + "」模式补丁，跳过");
+    return;
+  }
+
+  // 提示另一种模式的历史注入（两种模式叠加会冲突，需重新生成 android/）
+  const other = useMode === "decorFits" ? "setOnApplyWindowInsetsListener" : "setDecorFitsSystemWindows";
+  if (s.indexOf(other) >= 0) {
+    console.log("  ! 检测到「" + (useMode === "decorFits" ? "insets" : "decorFits") + "」模式的历史注入；建议删除 android/ 后重新 npx cap add android，避免两种内缩逻辑叠加");
+  }
+
+  // 补齐 import：先 Bundle，再补各模式所需 import（插到最后一个 import 之后，保证顺序整洁）
+  if (!/import\s+android\.os\.Bundle\s*;/.test(s)) {
+    s = s.replace(/(package\s+[\w.]+\s*;)/, "$1\n\nimport android.os.Bundle;");
+  }
+  const needImports = useMode === "decorFits"
+    ? ["androidx.core.view.WindowCompat"]
+    : ["androidx.activity.EdgeToEdge", "android.view.View", "androidx.core.graphics.Insets",
+       "androidx.core.view.ViewCompat", "androidx.core.view.WindowInsetsCompat"];
+  for (const imp of needImports) {
+    const re = new RegExp("import\\s+" + imp.replace(/\./g, "\\.") + "\\s*;");
+    if (re.test(s)) continue;
+    const lines = s.match(/^import\s+[^;]+;[ \t]*$/gm);
+    if (lines && lines.length) {
+      const last = lines[lines.length - 1];
+      const idx = s.lastIndexOf(last);
+      s = s.slice(0, idx + last.length) + "\nimport " + imp + ";" + s.slice(idx + last.length);
+    } else {
+      s = s.replace(/(package\s+[\w.]+\s*;)/, "$1\n\nimport " + imp + ";");
+    }
+  }
+
+  // 生成注入代码
+  let FIX;
+  if (useMode === "decorFits") {
+    FIX = "    WindowCompat.setDecorFitsSystemWindows(getWindow(), true); // 内缩到系统导航栏上方，避免底部导航被三键栏遮挡";
+  } else {
+    FIX = "    EdgeToEdge.enable(this);\n" +
+          "    View content = findViewById(android.R.id.content);\n" +
+          "    ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {\n" +
+          "        Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());\n" +
+          "        v.setPadding(insets.left, insets.top, insets.right, insets.bottom);\n" +
+          "        return WindowInsetsCompat.CONSUMED;\n" +
+          "    });";
+  }
+
+  if (/void\s+onCreate\s*\(/.test(s)) {
+    if (/super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;/.test(s)) {
+      s = s.replace(/(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)/, "$1\n" + FIX);
+      console.log("  + 已在 MainActivity.onCreate 注入「" + useMode + "」模式内缩代码");
+    } else {
+      s = s.replace(/(void\s+onCreate\s*\(\s*Bundle\s+savedInstanceState\s*\)\s*\{)/, "$1\n" + FIX);
+      console.log("  + 已在 MainActivity.onCreate 开头注入「" + useMode + "」模式内缩代码（未匹配到 super.onCreate）");
+    }
+  } else {
+    const emptyCls = /(public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\})/;
+    if (emptyCls.test(s)) {
+      s = s.replace(emptyCls,
+        "public class MainActivity extends BridgeActivity {\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n" + FIX + "\n  }\n}");
+    } else {
+      s = s.replace(/(public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{)/,
+        "$1\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n" + FIX + "\n  }");
+    }
+    console.log("  + 已新增 MainActivity.onCreate 并注入「" + useMode + "」模式内缩代码");
+  }
+
+  fs.writeFileSync(mainFile, s);
+  console.log("  + 底部导航内缩补丁完成（模式=" + useMode + "）: " + path.relative(root, mainFile));
+}
+
 function main() {
   if (!fs.existsSync(ANDROID)) {
     console.error("[patch-android] 未找到 android/ 工程，请先运行：npx cap add android");
@@ -237,6 +353,10 @@ function main() {
   console.log("[patch-android] 应用工程补丁...");
   patchStrings();
   patchManifest();
+  patchMainActivity();
   console.log("[patch-android] 完成。");
 }
-main();
+
+module.exports = { patchMainActivity };
+
+if (require.main === module) main();

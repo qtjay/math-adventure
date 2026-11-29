@@ -1537,12 +1537,12 @@ function genOne(cond,attempt){
   var relax=attempt>25;
   if(op==="+"){
     /* 第10期：a/b 分别按逐位范围取数 */
-    a=termNum(cond,0,{keepDigits:true});b=termNum(cond,1,{keepDigits:true});
+    a=termNum(cond,0);b=termNum(cond,1);
     if(!relax&&!cond.carry&&hasCarry(a,b)){return genOne(cond,attempt+1)}
     if(a+b>cond.max*2&&!relax)return genOne(cond,attempt+1);
     ans=a+b;extra.hasCarry=hasCarry(a,b);
   }else if(op==="-"){
-    a=termNum(cond,0,{keepDigits:true});b=termNum(cond,1,{keepDigits:true});
+    a=termNum(cond,0);b=termNum(cond,1);
     /* 保证非负：优先在「第 2 数」范围内重取一个不大于 a 的数，避免交换破坏逐位范围 */
     if(b>a){
       var r1=cond.ranges[1]||{min:1,max:cond.max||10};
@@ -1554,7 +1554,7 @@ function genOne(cond,attempt){
     ans=a-b;extra.hasBorrow=hasBorrow(a,b);
   }else if(op==="×"){
     var d2=cond.digits>2?2:cond.digits;
-    a=termNum(cond,0,{max:Math.min(cond.max,Math.pow(10,d2)-1),digits:d2>1?rnd(1,d2):1,keepDigits:true});
+    a=termNum(cond,0,{max:Math.min(cond.max,Math.pow(10,d2)-1)});
     b=termNum(cond,1,{min:1,max:Math.min(cond.max,Math.pow(10,Math.min(d2,2))-1),digits:1});
     if(a*b>cond.max*10&&!relax)return genOne(cond,attempt+1);
     ans=a*b;
