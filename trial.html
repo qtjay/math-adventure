@@ -54,10 +54,15 @@ input{font-family:inherit}
 .bottomnav{
   position:fixed;bottom:0;left:0;right:0;height:calc(64px + var(--sab));
   padding-bottom:var(--sab);background:var(--card);border-top:1px solid var(--line);
-  display:flex;z-index:30;box-shadow:0 -4px 16px rgba(60,60,100,.05)
+  display:flex;z-index:30;box-shadow:0 -4px 16px rgba(60,60,100,.05);
+  max-width:100vw;box-sizing:border-box
 }
-.navitem{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--ink-3);font-size:11px;min-height:var(--tap)}
+/* flex item 默认 min-width:auto 不让 tab 收缩到内容最小宽以下，
+   竖屏 360px 视口下 4 个 tab 会撑到 432px，第 4 个「家长」被裁掉。
+   用 min-width:0 + flex-basis:0 强制四等分；子 span 限宽防止内容反向撑开。 */
+.navitem{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--ink-3);font-size:11px;min-height:var(--tap)}
 .navitem .ni{font-size:21px;line-height:1}
+.bottomnav .navitem>span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .navitem.on{color:var(--brand-d);font-weight:800}
 .navitem.on .ni{transform:translateY(-2px) scale(1.12)}
 

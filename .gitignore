@@ -8,6 +8,9 @@ apk/android/
 apk/.gradle/
 apk/output/
 
+# 调试产物（真机截图、下载的 APK、试用页时间戳归档、QA 临时脚本）
+debug/
+
 # 系统 / 临时文件
 .DS_Store
 Thumbs.db
