@@ -78,16 +78,85 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "已写入 GITHUB_ENV：ANDROID_HOME=$ANDROID_HOME"
 
-      - name: Sync web assets & build debug APK
+      - name: npm install
         working-directory: apk
+        run: npm install --no-audit --no-fund
+
+      - name: Sync web assets
+        working-directory: apk
+        run: node scripts/sync-web.js
+
+      - name: Add Android platform
+        working-directory: apk
+        run: npx cap add android
+
+      - name: Patch Android project
+        working-directory: apk
+        run: node scripts/patch-android.js
+
+      - name: Capacitor sync
+        working-directory: apk
+        run: npx cap sync android
+
+      # gradle-wrapper.properties 由 cap add android 现场生成、不在仓库里，
+      # 故必须放在其后；仅作冷 runner 低风险加固，不是根因结论。
+      - name: Harden Gradle wrapper (cold runner)
+        working-directory: apk/android
         run: |
-          npm install --no-audit --no-fund
-          node scripts/sync-web.js
-          npx cap add android
-          node scripts/patch-android.js
-          npx cap sync android
-          chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug --no-daemon
+          set -euo pipefail
+          W=gradle/wrapper/gradle-wrapper.properties
+          if [ ! -f "$W" ]; then
+            echo "::error::未找到 $W（cap add android 是否成功？）"
+            exit 1
+          fi
+          sed -E -i 's/(gradle-[0-9.]+-)all\.zip/\1bin.zip/' "$W"
+          sed -i '/^distributionSha256Sum=/d' "$W"
+          if grep -q '^networkTimeout=' "$W"; then
+            sed -E -i 's/^networkTimeout=[0-9]+/networkTimeout=60000/' "$W"
+          else
+            echo 'networkTimeout=60000' >> "$W"
+          fi
+          # sed 零匹配仍返回 0，必须硬断言（行首尾全锚定），避免加固静默 no-op
+          grep -Eq '^distributionUrl=.*gradle-[0-9.]+-bin\.zip$' "$W" || { echo "::error::wrapper 未改为 -bin.zip（sed 零匹配？）"; exit 1; }
+          grep -Eq '^networkTimeout=60000$' "$W" || { echo "::error::networkTimeout 未改为 60000"; exit 1; }
+          # annotation 通道无需 admin，QA 可直接读到加固结果
+          echo "::notice::[wrapper] $(grep -E '^distributionUrl=' "$W" || true)"
+          echo "::notice::[wrapper] $(grep -E '^networkTimeout=' "$W" || true)"
+          cat "$W"
+
+      - name: Toolchain diagnostics
+        working-directory: apk/android
+        run: |
+          SDKM="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            java -version 2>&1
+            "$SDKM" --list_installed 2>&1 | head -40 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build debug APK
+        working-directory: apk/android
+        run: |
+          chmod +x ./gradlew
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            esc() {
+              local s="$1"
+              s="${s//%/%25}"; s="${s//$'\r'/%0D}"; s="${s//$'\n'/%0A}"
+              printf '%s' "$s"
+            }
+            echo "::error::gradlew assembleDebug 退出码 $rc"
+            grep -E 'FAILURE:|What went wrong|\* Try:|error:|Exception|Caused by:|Could not|Timeout' /tmp/gradle.log \
+              | tail -40 | while IFS= read -r line; do echo "::error::$(esc "$line")"; done
+            echo '### gradle.log (tail 100)' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -100 /tmp/gradle.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Collect APK
         run: |
