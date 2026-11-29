@@ -37,7 +37,7 @@ input{font-family:inherit}
 .hidden{display:none!important}
 
 /* ---------- Layout shell ---------- */
-#app{display:flex;height:100%;width:100%}
+#app{display:flex;height:100%;width:100%;position:relative}
 .sidebar{display:none}
 .stage{flex:1;display:flex;flex-direction:column;min-width:0;height:100%}
 .topbar{
@@ -52,7 +52,7 @@ input{font-family:inherit}
 .tb-icon{width:38px;height:38px;border-radius:12px;background:var(--bg);display:grid;place-items:center;font-size:17px}
 .main{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 14px calc(86px + var(--sab));scroll-behavior:smooth}
 .bottomnav{
-  position:fixed;bottom:0;left:0;right:0;height:calc(64px + var(--sab));
+  position:absolute;bottom:0;left:0;right:0;height:calc(64px + var(--sab));
   padding-bottom:var(--sab);background:var(--card);border-top:1px solid var(--line);
   display:flex;z-index:30;box-shadow:0 -4px 16px rgba(60,60,100,.05);
   max-width:100vw;box-sizing:border-box

@@ -5,7 +5,7 @@
    4. 允许横竖屏自由切换（平板横屏 / 手机竖屏两套界面）
    5. 屏幕旋转不重建 Activity（避免答题状态丢失）
    6. 关闭明文流量、允许备份等细节
-   7. 底部导航内缩：内缩到系统导航栏之上（decorFits 默认 / insets 兜底，修复三键导航遮挡）
+   7. 底部导航内缩策略（默认停用）：实测根因在 CSS 层 fixed 锚定，已由 index.html 修复
    可重复运行，幂等。 */
 "use strict";
 const fs = require("fs");
@@ -17,12 +17,19 @@ const ANDROID = path.join(APK_DIR, "android");
 const RES = path.join(ANDROID, "app", "src", "main", "res");
 const MANIFEST = path.join(ANDROID, "app", "src", "main", "AndroidManifest.xml");
 
-/* 底部导航内缩策略（构建时切换，无需改代码）：
-   decorFits —— 方案A：WindowCompat.setDecorFitsSystemWindows(true)，让系统内缩（改动最小，但 MIUI 强制 edge-to-edge 时无效）
-   insets    —— 方案B：EdgeToEdge.enable + insets listener 手动 padding（MIUI/Android15 强制 edge-to-edge 时更稳）
-   切换方式：构建时设置环境变量 MATH_NAV_INSET_MODE=decorFits（Windows: set MATH_NAV_INSET_MODE=decorFits）。
-   说明：v1.0.4 实测方案A（decorFits）在 22101316C(density440) 上底部导航仍塌陷(y=2358)，故默认改为 insets。 */
-const NAV_INSET_MODE = process.env.MATH_NAV_INSET_MODE || "insets";
+/* 底部导航内缩策略（构建时切换）—— 默认 off（停用）
+   实测根因（CDP 真机诊断 22101316C）：Android WebView 的 layout viewport(899)
+   与可视 viewport(823.27) 脱节 76px，.bottomnav{position:fixed;bottom:0} 锚定到
+   错误的 899 而被推出可视区；原生层 Window insets / padding 改不动 CSS fixed 的
+   包含块，故 v1.0.4 方案A 与 v1.0.5 方案B 均无效。
+   真正修复已在 index.html：#app 加 position:relative、.bottomnav 改 position:absolute，
+   使包含块变成实测高度等于可视区的 #app(823.27)，bottomnav 回到 759.27~823.27。
+   off        —— 默认：不注入任何 Java 代码、不补 import（推荐）。
+   decorFits  —— 保留：WindowCompat.setDecorFitsSystemWindows(true)（历史方案A，实测无效）。
+   insets     —— 保留：EdgeToEdge.enable + insets listener（历史方案B，实测无效，且会改变
+                 WebView 窗口行为引入新变量，非必要勿启用）。
+   切换方式：构建时设置环境变量 MATH_NAV_INSET_MODE=decorFits|insets（默认 off）。 */
+const NAV_INSET_MODE = process.env.MATH_NAV_INSET_MODE || "off";
 
 /* ---------- 极简 PNG 编码器 ---------- */
 function crc32(buf) {
@@ -235,14 +242,11 @@ function patchManifest() {
   fs.writeFileSync(MANIFEST, s);
 }
 
-/* ---------- 底部导航内缩补丁 ----------
-   根因：Android WebView 里 env(safe-area-inset-bottom) 恒为 0，
-   .bottomnav{position:fixed;bottom:0} 会落到系统三键导航栏后面被盖住。
-   两种模式（由顶部 NAV_INSET_MODE 控制）：
-   decorFits —— 方案A：显式 WindowCompat.setDecorFitsSystemWindows(true) 让系统内缩（默认，改动最小）。
-   insets    —— 方案B：EdgeToEdge.enable + ViewCompat.setOnApplyWindowInsetsListener
-                手动把系统栏 inset 作为 padding 加到内容根 View（MIUI/Android15 强制 edge-to-edge 的兜底）。
-   两种模式均幂等注入，可重复运行。 */
+/* ---------- 底部导航内缩补丁（默认停用） ----------
+   实测根因是 CSS 层 position:fixed 锚定到 899 的 layout viewport，而可视区只有 823.27，
+   已在 index.html 用 #app{position:relative} + .bottomnav{position:absolute} 修复。
+   off / none —— 默认：直接跳过，不注入任何 Java 代码、不补 import。
+   decorFits / insets —— 历史方案，保留供将来回溯，均已实测无效；仍为幂等注入。 */
 function findFile(dir, name) {
   if (!fs.existsSync(dir)) return null;
   let found = null;
@@ -261,8 +265,14 @@ function findFile(dir, name) {
 function patchMainActivity(androidRoot, mode) {
   const root = androidRoot || ANDROID;
   const useMode = mode || NAV_INSET_MODE;
+
+  // 默认停用：根因已在 CSS 层修复，原生注入无效且会引入新变量，直接跳过、不碰 MainActivity.java
+  if (useMode === "off" || useMode === "none") {
+    console.log("  + 底部导航内缩补丁已停用（模式=" + useMode + "）：根因已由 index.html 的 CSS 定位修复解决");
+    return;
+  }
   if (useMode !== "decorFits" && useMode !== "insets") {
-    console.error("  ! 非法底部导航内缩模式: " + useMode + "（仅支持 decorFits | insets），跳过");
+    console.error("  ! 非法底部导航内缩模式: " + useMode + "（仅支持 off | none | decorFits | insets），跳过");
     return;
   }
 
