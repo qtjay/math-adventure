@@ -18,10 +18,11 @@ const RES = path.join(ANDROID, "app", "src", "main", "res");
 const MANIFEST = path.join(ANDROID, "app", "src", "main", "AndroidManifest.xml");
 
 /* 底部导航内缩策略（构建时切换，无需改代码）：
-   decorFits —— 方案A：WindowCompat.setDecorFitsSystemWindows(true)，让系统内缩（默认，改动最小）
-   insets    —— 方案B：EdgeToEdge.enable + insets listener 手动 padding（MIUI/Android15 强制 edge-to-edge 时的兜底）
-   切换方式：构建时设置环境变量 MATH_NAV_INSET_MODE=insets（Windows: set MATH_NAV_INSET_MODE=insets）。 */
-const NAV_INSET_MODE = process.env.MATH_NAV_INSET_MODE || "decorFits";
+   decorFits —— 方案A：WindowCompat.setDecorFitsSystemWindows(true)，让系统内缩（改动最小，但 MIUI 强制 edge-to-edge 时无效）
+   insets    —— 方案B：EdgeToEdge.enable + insets listener 手动 padding（MIUI/Android15 强制 edge-to-edge 时更稳）
+   切换方式：构建时设置环境变量 MATH_NAV_INSET_MODE=decorFits（Windows: set MATH_NAV_INSET_MODE=decorFits）。
+   说明：v1.0.4 实测方案A（decorFits）在 22101316C(density440) 上底部导航仍塌陷(y=2358)，故默认改为 insets。 */
+const NAV_INSET_MODE = process.env.MATH_NAV_INSET_MODE || "insets";
 
 /* ---------- 极简 PNG 编码器 ---------- */
 function crc32(buf) {
