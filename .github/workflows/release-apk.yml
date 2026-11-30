@@ -121,6 +121,9 @@ jobs:
 
       # 解码并校验签名 keystore。密码只经 env: 传递，绝不 echo / 写文件 / 落到命令行参数。
       # keystore 落在 $RUNNER_TEMP（同一 job 内各 step 共享），由签名 step 结束时删除。
+      # KEY_ALIAS 只作「优先匹配」参考：真实别名由 keytool -list -v 自动发现（第一个
+      # PrivateKeyEntry），写入 GITHUB_ENV 供签名 step 使用，避免 Secret 里的别名与 keystore
+      # 实际别名不一致导致构建失败（run 46365075293: "Alias <***> does not exist"）。
       - name: Decode release keystore
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -131,6 +134,12 @@ jobs:
           set -euo pipefail
           set +x
           KS="$RUNNER_TEMP/release.keystore"
+          LIST_OUT="$RUNNER_TEMP/keytool.out"
+          ERR_OUT="$RUNNER_TEMP/keytool.err"
+          ALIASES_OUT="$RUNNER_TEMP/aliases.out"
+          cleanup(){ rm -f "$LIST_OUT" "$ERR_OUT" "$ALIASES_OUT"; }
+          trap cleanup EXIT
+
           # 只校验「非空」，不打印任何 secret 的值
           for name in KEYSTORE_B64 STORE_PASS KEY_PASS KEY_ALIAS; do
             if [ -z "$(printenv "$name" 2>/dev/null || true)" ]; then
@@ -143,19 +152,75 @@ jobs:
             echo "::error::KEYSTORE_BASE64 解码后为空或不是合法 base64"
             exit 1
           fi
-          # keytool -list 验证 keystore 完整、storepass 正确、alias 存在；
-          # 输出重定向到临时文件，不把 keystore 内容写进构建日志。
-          # 注意：keytool -list 不接受 -keypass，KEY_PASS 由后续 apksigner 实际验证。
-          if ! keytool -list -keystore "$KS" \
-              -storepass:env STORE_PASS -alias "$KEY_ALIAS" \
-              > "$RUNNER_TEMP/keytool.out" 2>&1; then
-            echo "::error::keystore 校验失败（storepass/alias 不匹配或文件损坏），脱敏摘要："
-            grep -Ei 'error|exception|invalid|not found|alias' "$RUNNER_TEMP/keytool.out" \
+
+          # keytool -list -v 验证 keystore 完整 + storepass 正确，并输出全部条目供别名发现。
+          # 不带 -alias（避免 Secret 别名不符时直接失败）；-J 强制英文标签，因为 JDK 在
+          # 非英文 locale 下会输出本地化标签且使用平台编码（如 Windows GBK），无法稳定解析。
+          # 只用 storepass，不触碰 keypass（KEY_PASS 由 apksigner 验证）。
+          if ! keytool -J-Duser.language=en -J-Duser.country=US -list -v \
+              -keystore "$KS" -storepass:env STORE_PASS \
+              > "$LIST_OUT" 2> "$ERR_OUT"; then
+            echo "::error::keystore 校验失败（storepass 不正确或文件损坏），脱敏摘要："
+            grep -Ei 'error|exception|invalid|keystore|password' "$ERR_OUT" \
               | head -10 >&2 || true
+            echo '### keytool -list (脱敏摘要)' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -Ei 'error|exception|invalid|keystore|password' "$ERR_OUT" \
+              | head -10 >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "::notice::release keystore 解码并校验通过（alias=$KEY_ALIAS）"
-          rm -f "$RUNNER_TEMP/keytool.out"
+
+          # 提取所有 PrivateKeyEntry 别名（按出现顺序，每行一个）。
+          # keytool -list -v 条目形如：
+          #   Alias name: xxx / Creation date: ... / Entry type: PrivateKeyEntry
+          # 记住最近的 Alias name，仅当 Entry type 为 PrivateKeyEntry 才输出，从而排除
+          # trustedCertEntry 与证书链中的其它别名；[[:space:]] 兼容 CRLF 行尾。
+          awk '
+            /^[[:space:]]*Alias name:[[:space:]]*/ {
+              a = $0
+              sub(/^[[:space:]]*Alias name:[[:space:]]*/, "", a)
+              sub(/[[:space:]]+$/, "", a)
+            }
+            /^[[:space:]]*Entry type:[[:space:]]*PrivateKeyEntry[[:space:]]*$/ {
+              if (a != "") print a
+            }
+          ' "$LIST_OUT" > "$ALIASES_OUT"
+
+          if [ ! -s "$ALIASES_OUT" ]; then
+            echo "::error::keystore 中未发现任何 PrivateKeyEntry，无法用于 APK 签名"
+            echo "::error::keytool 条目摘要（仅标签行，不含任何密码）："
+            grep -E '^[[:space:]]*(Alias name|Entry type)' "$LIST_OUT" \
+              | head -20 >&2 || true
+            exit 1
+          fi
+
+          REAL_ALIAS="$(head -n 1 "$ALIASES_OUT")"
+          REAL_ALIAS="${REAL_ALIAS%$'\r'}"
+          if [ -z "$REAL_ALIAS" ]; then
+            echo "::error::自动发现的 PrivateKeyEntry 别名为空，无法继续"
+            exit 1
+          fi
+          case "$REAL_ALIAS" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::自动发现的别名含控制字符，拒绝写入 GITHUB_ENV"
+              exit 1
+              ;;
+          esac
+
+          # GitHub annotation 转义（防止别名含 % / 换行破坏命令解析）；绝不打印任何密码
+          gh_esc(){ local s="$1"; s="${s//%/%25}"; s="${s//$'\r'/%0D}"; s="${s//$'\n'/%0A}"; printf '%s' "$s"; }
+          if grep -Fxq -- "$KEY_ALIAS" "$ALIASES_OUT"; then
+            REAL_ALIAS="$KEY_ALIAS"
+            echo "::notice::KEY_ALIAS 与 keystore 匹配，使用别名: $(gh_esc "$REAL_ALIAS")"
+          else
+            echo "::warning::KEY_ALIAS 与 keystore 实际别名不一致，已自动使用 $(gh_esc "$REAL_ALIAS")"
+          fi
+
+          # 交给后续 Sign release APK 步骤（同一 job 内 GITHUB_ENV 跨 step 生效）
+          echo "REAL_ALIAS=$REAL_ALIAS" >> "$GITHUB_ENV"
+          echo "::notice::release keystore 解码 + storepass 校验通过；共发现 $(wc -l < "$ALIASES_OUT") 个 PrivateKeyEntry"
+          cleanup
 
       - name: Capacitor sync
         working-directory: apk
@@ -227,10 +292,14 @@ jobs:
         env:
           STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASS: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -euo pipefail
           set +x   # 双保险：绝不回显命令；密码走 env: 形式，本身不进 argv
+          # REAL_ALIAS 由 Decode release keystore 自动发现后写入 GITHUB_ENV；不再依赖 KEY_ALIAS Secret
+          if [ -z "${REAL_ALIAS:-}" ]; then
+            echo "::error::未获得 REAL_ALIAS（Decode release keystore 是否成功写入 GITHUB_ENV？）"
+            exit 1
+          fi
           KS="$RUNNER_TEMP/release.keystore"
           ALIGNED="$RUNNER_TEMP/aligned.apk"
           OUT="release/math-adventure.apk"
@@ -281,7 +350,7 @@ jobs:
           # 4) v1 + v2 签名；--ks-pass/--key-pass 使用 env: 形式读取环境变量，密码不进入命令行
           apksigner sign \
             --ks "$KS" \
-            --ks-key-alias "$KEY_ALIAS" \
+            --ks-key-alias "$REAL_ALIAS" \
             --ks-pass env:STORE_PASS \
             --key-pass env:KEY_PASS \
             --v1-signing-enabled true --v2-signing-enabled true \
