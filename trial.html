@@ -247,6 +247,14 @@ input[type=range]{width:100%;accent-color:var(--brand);height:32px}
 .tabbar{display:flex;gap:6px;background:var(--bg);padding:4px;border-radius:14px;margin-bottom:12px}
 .tabbar .tb{flex:1;min-height:40px;border-radius:11px;font-weight:800;font-size:13px;color:var(--ink-2)}
 .tabbar .tb.on{background:var(--card);color:var(--brand-d);box-shadow:var(--shadow-l)}
+/* 第27期：家长后台 7 类 tab，复用 .tabbar/.tb 基础样式；默认 flex-wrap 成每行 4 个（4+3 两行），
+   避免 7 个按钮被 flex:1 挤成一行导致文字溢出。
+   一行 7 个只在 >=940px 启用：600px 起下方 Tablet 媒体查询会给 #app 加 padding-left 并显示 216px 侧栏，
+   600~939px 主内容区反而比 390px 手机更窄（Chrome 600×780 实测 #pTabs 仅 328px、tab 40.6px 宽，
+   「显示与声音」折成 2-3 行）。阈值提到 940px 后该区间继续每行 4 个（约 80px/个），且 940px 起一行 7 个时所有标签均单行。 */
+.tabbar.ptabs{flex-wrap:wrap}
+.tabbar.ptabs .tb{flex:1 1 calc(25% - 6px);min-width:0;padding:0 4px;white-space:normal;line-height:1.3}
+@media (min-width:940px){.tabbar.ptabs .tb{flex:1 1 calc(14.285% - 6px)}}
 
 /* ---------- Tablet / landscape ---------- */
 @media (min-width:600px){
@@ -445,45 +453,47 @@ var ACHIEVEMENTS=[
   {id:"s30",icon:"🗓️",name:"月度坚持",desc:"连续达标 30 天",pts:150,check:function(s){return s.streak>=30}},
   {id:"s100",icon:"💎",name:"百日传奇",desc:"连续达标 100 天",pts:400,check:function(s){return s.streak>=100}}
 ];
+/* 第27期：虚拟物品默认价统一 ×10（3→30、5→50、…、30→300），
+   家长自定义价的合法上限同步放宽到 SHOP_PRICE_MAX，老存档在 load() 里一次性 ×10。 */
 var SHOP=[
   /* 原有 8 项：装扮与功能（不写 cat，默认归入 other） */
-  {id:"skin_sky",icon:"🌤️",name:"天空蓝主题",desc:"清爽的蓝色装扮",price:12,type:"skin"},
-  {id:"skin_forest",icon:"🌲",name:"森林绿主题",desc:"护眼的绿色装扮",price:12,type:"skin"},
-  {id:"skin_candy",icon:"🍬",name:"糖果粉主题",desc:"甜甜的粉色装扮",price:16,type:"skin"},
-  {id:"food",icon:"🍖",name:"宠物粮食",desc:"+1 份食物 · 给伙伴喂食，帮它长大",price:3,type:"food"},
-  {id:"title_fast",icon:"🏷️",name:"称号·速算侠",desc:"展示在个人中心",price:10,type:"title"},
-  {id:"title_star",icon:"🎖️",name:"称号·错题克星",desc:"展示在个人中心",price:10,type:"title"},
-  {id:"frame_gold",icon:"🖼️",name:"金色相框",desc:"个人中心装饰",price:18,type:"frame"},
-  {id:"sticker",icon:"🎉",name:"庆祝特效包",desc:"解锁更多彩带颜色",price:8,type:"fx"},
+  {id:"skin_sky",icon:"🌤️",name:"天空蓝主题",desc:"清爽的蓝色装扮",price:120,type:"skin"},
+  {id:"skin_forest",icon:"🌲",name:"森林绿主题",desc:"护眼的绿色装扮",price:120,type:"skin"},
+  {id:"skin_candy",icon:"🍬",name:"糖果粉主题",desc:"甜甜的粉色装扮",price:160,type:"skin"},
+  {id:"food",icon:"🍖",name:"宠物粮食",desc:"+1 份食物 · 给伙伴喂食，帮它长大",price:30,type:"food"},
+  {id:"title_fast",icon:"🏷️",name:"称号·速算侠",desc:"展示在个人中心",price:100,type:"title"},
+  {id:"title_star",icon:"🎖️",name:"称号·错题克星",desc:"展示在个人中心",price:100,type:"title"},
+  {id:"frame_gold",icon:"🖼️",name:"金色相框",desc:"个人中心装饰",price:180,type:"frame"},
+  {id:"sticker",icon:"🎉",name:"庆祝特效包",desc:"解锁更多彩带颜色",price:80,type:"fx"},
   /* 交通工具 🚗 */
-  {id:"veh_bike",icon:"🚲",name:"小自行车",desc:"叮铃铃，骑着它去郊游啦",price:5,type:"collectible",cat:"vehicle"},
-  {id:"veh_scooter",icon:"🛴",name:"滑板车",desc:"轻轻一蹬就溜出去好远",price:6,type:"collectible",cat:"vehicle"},
-  {id:"veh_ship",icon:"⛵",name:"小帆船",desc:"扬起白帆，追着海风跑",price:8,type:"collectible",cat:"vehicle"},
-  {id:"veh_bus",icon:"🚌",name:"复古巴士",desc:"载着好伙伴一起去旅行",price:9,type:"collectible",cat:"vehicle"},
-  {id:"veh_kart",icon:"🏎️",name:"卡丁车",desc:"小小赛车手，准备出发",price:12,type:"collectible",cat:"vehicle"},
-  {id:"veh_train",icon:"🚂",name:"蒸汽小火车",desc:"呜——冒着白烟进站咯",price:14,type:"collectible",cat:"vehicle"},
-  {id:"veh_balloon",icon:"🎈",name:"热气球",desc:"飘到云朵上面看一看",price:16,type:"collectible",cat:"vehicle"},
-  {id:"veh_plane",icon:"✈️",name:"小飞机",desc:"张开翅膀飞过一道彩虹",price:20,type:"collectible",cat:"vehicle"},
-  {id:"veh_rocket",icon:"🚀",name:"小火箭",desc:"三二一，冲向满天星星",price:30,type:"collectible",cat:"vehicle"},
+  {id:"veh_bike",icon:"🚲",name:"小自行车",desc:"叮铃铃，骑着它去郊游啦",price:50,type:"collectible",cat:"vehicle"},
+  {id:"veh_scooter",icon:"🛴",name:"滑板车",desc:"轻轻一蹬就溜出去好远",price:60,type:"collectible",cat:"vehicle"},
+  {id:"veh_ship",icon:"⛵",name:"小帆船",desc:"扬起白帆，追着海风跑",price:80,type:"collectible",cat:"vehicle"},
+  {id:"veh_bus",icon:"🚌",name:"复古巴士",desc:"载着好伙伴一起去旅行",price:90,type:"collectible",cat:"vehicle"},
+  {id:"veh_kart",icon:"🏎️",name:"卡丁车",desc:"小小赛车手，准备出发",price:120,type:"collectible",cat:"vehicle"},
+  {id:"veh_train",icon:"🚂",name:"蒸汽小火车",desc:"呜——冒着白烟进站咯",price:140,type:"collectible",cat:"vehicle"},
+  {id:"veh_balloon",icon:"🎈",name:"热气球",desc:"飘到云朵上面看一看",price:160,type:"collectible",cat:"vehicle"},
+  {id:"veh_plane",icon:"✈️",name:"小飞机",desc:"张开翅膀飞过一道彩虹",price:200,type:"collectible",cat:"vehicle"},
+  {id:"veh_rocket",icon:"🚀",name:"小火箭",desc:"三二一，冲向满天星星",price:300,type:"collectible",cat:"vehicle"},
   /* 玩具 🧸 */
-  {id:"toy_dice",icon:"🎲",name:"彩色骰子",desc:"掷一下，好运就来到啦",price:3,type:"collectible",cat:"toy"},
-  {id:"toy_bear",icon:"🧸",name:"泰迪熊",desc:"抱一抱，软乎乎的好朋友",price:4,type:"collectible",cat:"toy"},
-  {id:"toy_yoyo",icon:"🪀",name:"悠悠球",desc:"一上一下，转出好多花样",price:5,type:"collectible",cat:"toy"},
-  {id:"toy_puzzle",icon:"🧩",name:"拼图盒",desc:"拼完最后一块有大惊喜",price:7,type:"collectible",cat:"toy"},
-  {id:"toy_kite",icon:"🪁",name:"纸风筝",desc:"牵着线，和风一起赛跑",price:8,type:"collectible",cat:"toy"},
-  {id:"toy_bubbles",icon:"🫧",name:"泡泡机",desc:"吹出一串七彩小泡泡",price:9,type:"collectible",cat:"toy"},
-  {id:"toy_castle",icon:"🏰",name:"积木城堡",desc:"一块一块搭出小小王国",price:11,type:"collectible",cat:"toy"},
-  {id:"toy_robot",icon:"🤖",name:"小机器人",desc:"哔哔，陪你一起算算术",price:15,type:"collectible",cat:"toy"},
-  {id:"toy_carousel",icon:"🎠",name:"旋转木马",desc:"转呀转，音乐响起来咯",price:18,type:"collectible",cat:"toy"},
+  {id:"toy_dice",icon:"🎲",name:"彩色骰子",desc:"掷一下，好运就来到啦",price:30,type:"collectible",cat:"toy"},
+  {id:"toy_bear",icon:"🧸",name:"泰迪熊",desc:"抱一抱，软乎乎的好朋友",price:40,type:"collectible",cat:"toy"},
+  {id:"toy_yoyo",icon:"🪀",name:"悠悠球",desc:"一上一下，转出好多花样",price:50,type:"collectible",cat:"toy"},
+  {id:"toy_puzzle",icon:"🧩",name:"拼图盒",desc:"拼完最后一块有大惊喜",price:70,type:"collectible",cat:"toy"},
+  {id:"toy_kite",icon:"🪁",name:"纸风筝",desc:"牵着线，和风一起赛跑",price:80,type:"collectible",cat:"toy"},
+  {id:"toy_bubbles",icon:"🫧",name:"泡泡机",desc:"吹出一串七彩小泡泡",price:90,type:"collectible",cat:"toy"},
+  {id:"toy_castle",icon:"🏰",name:"积木城堡",desc:"一块一块搭出小小王国",price:110,type:"collectible",cat:"toy"},
+  {id:"toy_robot",icon:"🤖",name:"小机器人",desc:"哔哔，陪你一起算算术",price:150,type:"collectible",cat:"toy"},
+  {id:"toy_carousel",icon:"🎠",name:"旋转木马",desc:"转呀转，音乐响起来咯",price:180,type:"collectible",cat:"toy"},
   /* 奇趣收藏 ✨ */
-  {id:"curio_jar",icon:"⭐",name:"星星罐",desc:"攒一把星星放进玻璃罐",price:6,type:"collectible",cat:"curio"},
-  {id:"curio_shell",icon:"🐚",name:"海螺贝壳",desc:"贴在耳边能听见海浪声",price:7,type:"collectible",cat:"curio"},
-  {id:"curio_plant",icon:"🪴",name:"迷你盆栽",desc:"书桌上的一片小小森林",price:8,type:"collectible",cat:"curio"},
-  {id:"curio_egg",icon:"🥚",name:"小恐龙蛋",desc:"摇一摇，好像有动静呢",price:10,type:"collectible",cat:"curio"},
-  {id:"curio_rainbow",icon:"🌈",name:"彩虹瓶",desc:"把一整道彩虹收进瓶子",price:13,type:"collectible",cat:"curio"},
-  {id:"curio_badge",icon:"🏅",name:"徽章盒",desc:"满满一盒闪亮的小荣誉",price:15,type:"collectible",cat:"curio"},
-  {id:"curio_ball",icon:"🔮",name:"水晶球",desc:"里面藏着未来的小秘密",price:19,type:"collectible",cat:"curio"},
-  {id:"curio_music",icon:"🎵",name:"音乐盒",desc:"拧紧发条，叮咚叮咚响",price:22,type:"collectible",cat:"curio"}
+  {id:"curio_jar",icon:"⭐",name:"星星罐",desc:"攒一把星星放进玻璃罐",price:60,type:"collectible",cat:"curio"},
+  {id:"curio_shell",icon:"🐚",name:"海螺贝壳",desc:"贴在耳边能听见海浪声",price:70,type:"collectible",cat:"curio"},
+  {id:"curio_plant",icon:"🪴",name:"迷你盆栽",desc:"书桌上的一片小小森林",price:80,type:"collectible",cat:"curio"},
+  {id:"curio_egg",icon:"🥚",name:"小恐龙蛋",desc:"摇一摇，好像有动静呢",price:100,type:"collectible",cat:"curio"},
+  {id:"curio_rainbow",icon:"🌈",name:"彩虹瓶",desc:"把一整道彩虹收进瓶子",price:130,type:"collectible",cat:"curio"},
+  {id:"curio_badge",icon:"🏅",name:"徽章盒",desc:"满满一盒闪亮的小荣誉",price:150,type:"collectible",cat:"curio"},
+  {id:"curio_ball",icon:"🔮",name:"水晶球",desc:"里面藏着未来的小秘密",price:190,type:"collectible",cat:"curio"},
+  {id:"curio_music",icon:"🎵",name:"音乐盒",desc:"拧紧发条，叮咚叮咚响",price:220,type:"collectible",cat:"curio"}
 ];
 /* 商城 / 仓库共用：分类顺序即展示顺序 */
 var SHOP_CATS=[
@@ -498,6 +508,9 @@ function findShopItem(id){
   return null;
 }
 /* ---------- 家长自定义价格 / 实物奖品独立起算 ---------- */
+/* 第27期：默认价 ×10 后，老自定义价 ×10 可能超过原来的 999，统一放宽到 9999。
+   价格校验、清洗、输入 max 与提示文案全部引用此常量，避免魔法数字散落各处。 */
+var SHOP_PRICE_MAX=9999;
 /* 虚拟物品统一取价：家长未设置或值非法时回退 SHOP 里的默认价（ES5 写法，不用 ??） */
 function shopPrice(it){
   if(!it)return 0;
@@ -506,7 +519,7 @@ function shopPrice(it){
   var v=mp[it.id];
   /* 非整数覆盖值一律回退默认价（防御直接内存注入 / 脏存档） */
   if(typeof v==="number"&&v%1!==0)return it.price;
-  if(typeof v==="number"&&isFinite(v)&&v>=1&&v<=999)return Math.round(v);
+  if(typeof v==="number"&&isFinite(v)&&v>=1&&v<=SHOP_PRICE_MAX)return Math.round(v);
   return it.price;
 }
 /* 老奖品没有 baseStars 时视为 0（等价于原来的累计星逻辑） */
@@ -1062,7 +1075,7 @@ function defaults(){
       taskClaimed:{},
       stars:0,starsEarnedTotal:0,todayStars:0,streak:0,streakShield:1,
       dailyGoal:100,dailyGoalReached:false,food:0,parentPin:"",
-      prizes:[],pendingRedeems:[],shopPrices:{},redeemNotified:{},
+      prizes:[],pendingRedeems:[],shopPrices:{},shopPricesScaled:true,redeemNotified:{},
       dailyPrizes:[],dailyPrizeGranted:{},
       dailyBoxDate:"",dailyBoxUsed:false,
       travel:travelDefaults()
@@ -1092,12 +1105,31 @@ function load(){
       pr.baseStars=prizeBase(pr);
     });
     S.profile.pendingRedeems=Array.isArray(S.profile.pendingRedeems)?S.profile.pendingRedeems:[];
-    /* 家长自定义价格：只保留合法覆盖值，未覆盖的回退默认价 */
+    /* 家长自定义价格：只保留合法覆盖值，未覆盖的回退默认价。
+       第27期：SHOP 默认价整体 ×10，老存档里家长设置过的价格也要同步 ×10，
+       否则相对默认价会缩水 10 倍。用 profile.shopPricesScaled 做一次性标记，
+       只看「原始存档」里的标记（不看 defaults 合并后的值），保证：
+       ① 老存档只迁移一次，重复 load 不再膨胀；
+       ② 全新安装 defaults() 自带 true，用户新设的价格不会被误乘 10。 */
+    var rawProfile=(o.profile&&typeof o.profile==="object")?o.profile:{};
     var rawPrices=(S.profile.shopPrices&&typeof S.profile.shopPrices==="object")?S.profile.shopPrices:{};
+    if(rawProfile.shopPricesScaled!==true){
+      var scaledPrices={};
+      SHOP.forEach(function(it){
+        var v=rawPrices[it.id],n=parseInt(v,10);
+        /* 老存档的自定义价历史上被清洗到 1-999，故迁移时仍以 999 为合法性上界；
+           乘 10 后 clamp 到新的 SHOP_PRICE_MAX（9999）。这一处 999 是「旧上限」而非新上限。 */
+        if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=999){
+          scaledPrices[it.id]=clamp(n*10,1,SHOP_PRICE_MAX);
+        }
+      });
+      S.profile.shopPrices=scaledPrices;
+    }
+    S.profile.shopPricesScaled=true;
     var cleanPrices={};
     SHOP.forEach(function(it){
-      var v=rawPrices[it.id],n=parseInt(v,10);
-      if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=999)cleanPrices[it.id]=n;
+      var v=S.profile.shopPrices[it.id],n=parseInt(v,10);
+      if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=SHOP_PRICE_MAX)cleanPrices[it.id]=n;
     });
     S.profile.shopPrices=cleanPrices;
     /* 达标提醒去重表：老存档补空对象 */
@@ -2466,17 +2498,23 @@ function petSvg(st){
 }
 
 /* ---------- 视图：出题设置 ---------- */
-VIEWS_setup=function(){
+/* 第27期：每日目标卡抽成共用函数。独立 setup 路由与家长后台「🎁 奖励」tab 都渲染它；
+   家长后台「📝 出题」tab 通过 opts.hideDailyGoal 跳过，保证全站只有一份 HTML 定义。 */
+function dailyGoalCardHtml(){
+  return '<div class="card"><div class="label">🎯 每日目标</div>'
+    +'<div class="row" style="gap:10px"><input type="number" id="dailyGoalInput" value="'+((S.profile&&S.profile.dailyGoal)||100)+'" min="20" max="200" style="width:100px;flex:none"><span class="muted small">题/天（20-200）</span>'
+    +'<button class="btn sm primary" data-act="saveGoal">保存</button></div>'
+    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油、食物，并解锁虚拟奖品兑换</div></div>';
+}
+VIEWS_setup=function(opts){
+  var hideDailyGoal=!!(opts&&opts.hideDailyGoal);
   var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   var n=c.termCount===3?3:2;
   var h="";
   h+='<div class="sec-title">🎯 出题设置 <span class="st-sub">设定题目范围与规则</span></div>';
   h+='<input type="hidden" id="cTermCount" value="'+n+'">';
   /* ===== 第17期：家长设置拆成两张独立卡片（每日目标 / 保存出题方案），视觉上明确分组 ===== */
-  h+='<div class="card"><div class="label">🎯 每日目标</div>'
-    +'<div class="row" style="gap:10px"><input type="number" id="dailyGoalInput" value="'+((S.profile&&S.profile.dailyGoal)||100)+'" min="20" max="200" style="width:100px;flex:none"><span class="muted small">题/天（20-200）</span>'
-    +'<button class="btn sm primary" data-act="saveGoal">保存</button></div>'
-    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油、食物，并解锁虚拟奖品兑换</div></div>';
+  if(!hideDailyGoal)h+=dailyGoalCardHtml();
   h+='<div class="card"><div class="label">💾 保存出题方案</div>'
     +'<div class="row" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16"><button class="btn sm blue" data-act="savePlan">保存方案</button></div>'
     +'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
@@ -2584,10 +2622,17 @@ function refreshPlanUI(){
   document.querySelectorAll("[data-default-tip]").forEach(function(el){el.innerHTML=defaultPlanTipHtml()});
   bindPlanList();
 }
+/* 第27期：出题设置内容同时存在于独立 setup 路由与家长后台「📝 出题」tab。
+   需要整页重绘的操作（切换运算数个数 / 载入方案）应回到各自的容器，
+   避免家长后台内部操作把用户踢到独立 setup 页。 */
+function rerenderSetupPage(){
+  if(curPage==="parent")showParentPanel();
+  else go("setup");
+}
 function bindPlanList(){
   document.querySelectorAll("[data-use]").forEach(function(b){b.onclick=function(){
     var p=S.plans.filter(function(x){return x.id===b.getAttribute("data-use")})[0];
-    if(p){S.lastCondition=Object.assign({},p.cond);save();go("setup");toast("已载入方案「"+p.name+"」")}
+    if(p){S.lastCondition=Object.assign({},p.cond);save();rerenderSetupPage();toast("已载入方案「"+p.name+"」")}
   }});
   document.querySelectorAll("[data-default]").forEach(function(b){b.onclick=function(){
     var id=b.getAttribute("data-default");
@@ -3350,7 +3395,7 @@ function normalizePrice(raw){
   if(s==="")return {state:"reset",value:0};
   if(!/^[0-9]+$/.test(s))return {state:"invalid",value:0};
   var v=parseInt(s,10);
-  if(isNaN(v)||v<1||v>999)return {state:"invalid",value:0};
+  if(isNaN(v)||v<1||v>SHOP_PRICE_MAX)return {state:"invalid",value:0};
   return {state:"ok",value:v};
 }
 function saveShopPrice(id){
@@ -3360,7 +3405,7 @@ function saveShopPrice(id){
   var el=$("#shopPrice_"+id);
   if(!el){toast("找不到「"+esc(it.name)+"」的价格输入框");return}
   var r=normalizePrice(el.value);
-  if(r.state==="invalid"){toast("价格需为 1-999 的整数，已忽略；留空可恢复默认价");return}
+  if(r.state==="invalid"){toast("价格需为 1-"+SHOP_PRICE_MAX+" 的整数，已忽略；留空可恢复默认价");return}
   if(r.state==="reset"){
     delete p.shopPrices[id];save();
     toast("「"+esc(it.name)+"」已恢复默认价 "+it.price+"⭐ ✅");showParentPanel();return;
@@ -3387,7 +3432,7 @@ function saveShopPrices(){
   save();
   var msg="已保存 "+ok+" 件价格";
   if(reset)msg+="，"+reset+" 件恢复默认价";
-  if(bad)msg+="，"+bad+" 项输入无效已忽略（需 1-999 整数）";
+  if(bad)msg+="，"+bad+" 项输入无效已忽略（需 1-"+SHOP_PRICE_MAX+" 整数）";
   toast(msg+" ✅");
   showParentPanel();
 }
@@ -3437,50 +3482,31 @@ function rejectRedeem(id){
   save();showParentPanel();
 }
 
-/* ---------- 视图：家长后台 ---------- */
-VIEWS_parent=function(){
-  var p=S.profile;
-  /* 首次进入自动预设默认奖品：同样按"设置当天"记录起算基准 */
-  if(!p.prizes||!p.prizes.length){
-    var baseNow=(typeof p.starsEarnedTotal==="number"&&isFinite(p.starsEarnedTotal))?Math.max(0,Math.floor(p.starsEarnedTotal)):0;
-    p.prizes=DEFAULT_PRIZES.map(function(x){return {id:x.id,icon:x.icon,name:x.name,cost:x.cost,desc:x.desc,baseStars:baseNow}});
-    save();
-  }
-  var h='<div class="sec-title">🔒 家长后台 <span class="st-sub">仅家长可操作</span></div>';
-  /* 第9期：出题设置 / 详细统计入口置顶；每日目标已移入出题设置页 */
-  h+='<div class="card"><div class="sec-title">🔧 快捷设置 <span class="st-sub">置顶入口</span></div>'
-    +'<div class="row wrap" style="gap:8px">'
-    +'<button class="btn sm primary" data-nav="setup">⚙️ 出题设置</button>'
-    +'<button class="btn sm ghost" data-nav="stats">📊 详细统计</button></div>'
-    +'<div class="tiny muted" style="margin-top:8px">当前每日目标：'+(p.dailyGoal||100)+' 题（在「出题设置」里修改）</div></div>';
-  /* 第17期：顶栏 4 控件移入家长后台 —— 显示与声音开关 + 可兑换状态只读提示 */
-  var gp=pickGiftTarget(p),gpState;
-  if(!gp){gpState="请家长在后台设置实物奖品"}
-  else{
-    var gpLeft=Math.max(0,prizeCost(gp)-prizeProgress(gp,p));
-    gpState=gpLeft>0?("还差 "+gpLeft+"⭐ 解锁「"+esc(gp.name)+"」"):("「"+esc(gp.name)+"」已攒够，可兑换 🎉");
-  }
-  h+='<div class="card"><div class="sec-title">🎛️ 显示与声音 <span class="st-sub">由家长统一开关</span></div>'
-    +prefSw("muted","🔊 音效",prefOn("muted"))
-    +prefSw("focusMode","✨ 动画特效",prefOn("focusMode"))
-    +prefSw("voice","🗣️ 语音鼓励",prefOn("voice"))
-    +prefSw("vehAnim","🚗 交通工具动画",prefOn("vehAnim"))
-    +'<div class="divider"></div><div class="tiny muted">🎁 可兑换状态：<b>'+gpState+'</b></div>'
-    +'<div class="tiny muted" style="margin-top:6px">开关即时生效；关闭动画特效等同于开启专注模式</div></div>';
-  /* 每日奖品说明（系统自动发放，无需设置） */
-  h+='<div class="card"><div class="sec-title">🎁 每日奖品说明 <span class="st-sub">达标自动发放</span></div>'
+/* ---------- 视图：家长后台（第27期：7 类顶部 tab 二级页） ---------- */
+/* 当前选中的分类，默认「出题」。会话内保持（切 tab / 表单保存后留在当前 tab），
+   刷新页面后回到默认。tabbar 由 VIEWS_parent 渲染，内容由 parentBody() 分发，
+   当前 tab 内控件由 bindParentBody() 在每次切换后重新绑定。 */
+var parentTab="quiz";
+var PARENT_TABS=[
+  ["quiz","📝 出题"],["stats","📊 统计"],["reward","🎁 奖励"],
+  ["prize","🏆 奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"]
+];
+function parentDailyPrizeInfoCard(){
+  return '<div class="card"><div class="sec-title">🎁 每日奖品说明 <span class="st-sub">达标自动发放</span></div>'
     +'<div class="tiny muted" style="line-height:1.9">系统每日达标自动发放（无需设置）：<br>'
     +'⭐ 努力星 +2 · ⛽ 汽油 +1（点亮相邻世界地点）· 🎁 每日盲盒 1 个<br>'
     +'✈️ 机票：连续达标 3/7/14/30 天各 +1，或超额完成（达目标 1.5 倍）额外 +1<br>'
     +'💡 汽油/机票仅由每日达标自动发放，商城不再售卖</div></div>';
-  /* 每日实物奖品：家长设置一次即可，之后每天按「当日星星」自动判定并生成待领取记录 */
+}
+function parentDailyPrizeCard(){
+  var p=S.profile;
   var dParentStars=(typeof p.todayStars==="number"&&isFinite(p.todayStars))?Math.max(0,Math.floor(p.todayStars)):0;
   var dParentList=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[];
-  h+='<div class="card"><div class="sec-title">🎁 每日实物奖品 <span class="st-sub">设置一次 · 每天自动生效</span></div>'
+  var h='<div class="card"><div class="sec-title">🎁 每日实物奖品 <span class="st-sub">设置一次 · 每天自动生效</span></div>'
     +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">家长在这里设置一次即可：'
-    +'每天孩子「当日获得星星」达到门槛时，系统自动生成一条待领取记录（在下方「📋 兑换审核」确认发放），'
+    +'每天孩子「当日获得星星」达到门槛时，系统自动生成一条待领取记录（在「✅ 审核」里确认发放），'
     +'第二天星星归零后重新判定，<b>无需每天重新设置</b>。<br>'
-    +'💡 与下方「实际奖品管理」的累计星制奖品互不影响；删除配置不会删除已生成的待领取记录。</div>';
+    +'💡 与「🏆 奖品」里的累计星制奖品互不影响；删除配置不会删除已生成的待领取记录。</div>';
   if(dParentList.length){
     dParentList.forEach(function(dp){
       var need=dailyPrizeNeedStars(dp);
@@ -3502,10 +3528,14 @@ VIEWS_parent=function(){
     +'<input type="number" id="newDailyPrizeNeed" placeholder="当日星" min="1" max="500" step="1" style="width:90px;flex:none"></div>'
     +'<input type="text" id="newDailyPrizeDesc" placeholder="奖品描述（可选）" style="margin-bottom:8px">'
     +'<button class="btn sm green block" data-act="addDailyPrize">添加每日奖品</button></div>';
-  /* 实际奖品管理：显示起算基准 / 当前进度 / 所需星 */
-  h+='<div class="card"><div class="sec-title">🎁 实际奖品管理 <span class="st-sub">每件奖品自设置之日起单独计算 · 达标可兑换（不扣星）</span></div>';
-  if(p.prizes.length){
-    p.prizes.forEach(function(pr){
+  return h;
+}
+function parentPrizeCard(){
+  var p=S.profile;
+  var list=Array.isArray(p.prizes)?p.prizes:[];
+  var h='<div class="card"><div class="sec-title">🎁 实际奖品管理 <span class="st-sub">每件奖品自设置之日起单独计算 · 达标可兑换（不扣星）</span></div>';
+  if(list.length){
+    list.forEach(function(pr){
       var prCost=prizeCost(pr),prProg=prizeProgress(pr,p),prBase=prizeBase(pr);
       h+='<div class="item"><div class="ic-box" style="background:var(--brand-l);font-size:24px">'+esc(pr.icon)+'</div>'
         +'<div class="grow"><div class="t1">'+esc(pr.name)+' · 所需 '+prCost+'⭐</div>'
@@ -3523,9 +3553,12 @@ VIEWS_parent=function(){
     +'<input type="number" id="newPrizeCost" placeholder="星" min="1" style="width:70px;flex:none"></div>'
     +'<input type="text" id="newPrizeDesc" placeholder="奖品描述（可选）" style="margin-bottom:8px">'
     +'<button class="btn sm green block" data-act="addPrize">添加奖品</button></div>';
-  /* 虚拟物品定价：按 4 个分类列出全部 34 件，孩子只读 */
-  h+='<div class="card"><div class="sec-title">🛒 虚拟物品定价 <span class="st-sub">共 '+SHOP.length+' 件 · 1-999 整数 · 留空恢复默认价</span></div>';
-  h+='<div class="tiny muted" style="margin-bottom:8px">商城与仓库只显示家长设置的价格，孩子不能改价；未设置的物品使用默认价。</div>';
+  return h;
+}
+function parentShopPriceCard(){
+  var p=S.profile;
+  var h='<div class="card"><div class="sec-title">🛒 虚拟物品定价 <span class="st-sub">共 '+SHOP.length+' 件 · 1-'+SHOP_PRICE_MAX+' 整数 · 留空恢复默认价</span></div>';
+  h+='<div class="tiny muted" style="margin-bottom:8px">商城与仓库只显示家长设置的价格，孩子不能改价；未设置的物品使用默认价。第27期起默认价统一 ×10。</div>';
   SHOP_CATS.forEach(function(c){
     var list=SHOP.filter(function(it){return shopCat(it)===c.id});
     if(!list.length)return;
@@ -3536,16 +3569,20 @@ VIEWS_parent=function(){
       h+='<div class="price-row">'
         +'<span style="font-size:22px;width:30px;text-align:center;flex:none">'+esc(it.icon)+"</span>"
         +'<span class="pn"><b>'+esc(it.name)+'</b><span class="pd"> · '+label+"</span></span>"
-        +'<input type="number" id="shopPrice_'+it.id+'" min="1" max="999" step="1" value="'+shopPrice(it)+'" aria-label="'+esc(it.name)+'价格">'
+        +'<input type="number" id="shopPrice_'+it.id+'" min="1" max="'+SHOP_PRICE_MAX+'" step="1" value="'+shopPrice(it)+'" aria-label="'+esc(it.name)+'价格">'
         +'<button class="btn sm ghost" data-saveprice="'+it.id+'">保存</button></div>';
     });
   });
   h+='<button class="btn sm green block" data-act="saveShopPrices" style="margin-top:12px">💾 保存全部价格</button></div>';
-  /* 兑换审核 */
-  var pendingCount=p.pendingRedeems?p.pendingRedeems.filter(function(r){return r.status==="pending"}).length:0;
-  h+='<div class="card"><div class="sec-title">📋 兑换审核 <span class="st-sub">待处理 '+pendingCount+'</span></div>';
-  if(p.pendingRedeems&&p.pendingRedeems.length){
-    var sorted=p.pendingRedeems.slice().sort(function(a,b){return b.ts-a.ts});
+  return h;
+}
+function parentReviewCard(){
+  var p=S.profile;
+  var redeems=Array.isArray(p.pendingRedeems)?p.pendingRedeems:[];
+  var pendingCount=redeems.filter(function(r){return r.status==="pending"}).length;
+  var h='<div class="card"><div class="sec-title">📋 兑换审核 <span class="st-sub">待处理 '+pendingCount+'</span></div>';
+  if(redeems.length){
+    var sorted=redeems.slice().sort(function(a,b){return b.ts-a.ts});
     sorted.forEach(function(r){
       var dt=fmtDate(r.ts);
       h+='<div class="item"><div class="ic-box" style="background:var(--yellow-l)">🎁</div>'
@@ -3570,10 +3607,14 @@ VIEWS_parent=function(){
     h+='<div class="empty" style="padding:20px"><span class="ee">📭</span>暂无兑换申请</div>';
   }
   h+='</div>';
-  /* 报告 */
+  return h;
+}
+function parentReportCard(){
+  var p=S.profile;
   var acc=p.totalAnswered?Math.round(p.totalCorrect/p.totalAnswered*100):0;
-  var fulfilledCount=p.pendingRedeems?p.pendingRedeems.filter(function(r){return r.status==="fulfilled"}).length:0;
-  h+='<div class="card"><div class="sec-title">📊 学习报告</div>';
+  var redeems=Array.isArray(p.pendingRedeems)?p.pendingRedeems:[];
+  var fulfilledCount=redeems.filter(function(r){return r.status==="fulfilled"}).length;
+  var h='<div class="card"><div class="sec-title">📊 学习概览 <span class="st-sub">今日 / 累计 / 等级</span></div>';
   h+='<div class="statgrid" style="margin-bottom:10px">'
     +stat(p.todayAnswered,"今日做题","--blue")+stat(p.todayCorrect,"今日答对","--green")+stat(acc+"%","总正确率","--brand-d")+'</div>';
   h+='<div class="statgrid" style="margin-bottom:10px">'
@@ -3582,8 +3623,63 @@ VIEWS_parent=function(){
     +stat(p.stars||0,"当前星星","--brand-d")+stat(p.starsEarnedTotal||0,"累计获得星","--yellow")+stat(fulfilledCount,"已兑现奖品","--green")+'</div>';
   h+='<div class="tiny muted" style="margin-top:8px">等级经验积分：'+p.totalPoints+' · 等级：Lv.'+p.level+'</div>';
   h+='</div>';
-  /* 修改密码 */
-  h+='<button class="btn ghost block" data-act="changePin">修改家长密码</button>';
+  return h;
+}
+function parentDisplayCard(){
+  var p=S.profile;
+  var gp=pickGiftTarget(p),gpState;
+  if(!gp){gpState="请家长在后台设置实物奖品"}
+  else{
+    var gpLeft=Math.max(0,prizeCost(gp)-prizeProgress(gp,p));
+    gpState=gpLeft>0?("还差 "+gpLeft+"⭐ 解锁「"+esc(gp.name)+"」"):("「"+esc(gp.name)+"」已攒够，可兑换 🎉");
+  }
+  return '<div class="card"><div class="sec-title">🎛️ 显示与声音 <span class="st-sub">由家长统一开关</span></div>'
+    +prefSw("muted","🔊 音效",prefOn("muted"))
+    +prefSw("focusMode","✨ 动画特效",prefOn("focusMode"))
+    +prefSw("voice","🗣️ 语音鼓励",prefOn("voice"))
+    +prefSw("vehAnim","🚗 交通工具动画",prefOn("vehAnim"))
+    +'<div class="divider"></div><div class="tiny muted">🎁 可兑换状态：<b>'+gpState+'</b></div>'
+    +'<div class="tiny muted" style="margin-top:6px">开关即时生效；关闭动画特效等同于开启专注模式</div></div>';
+}
+function parentAccountCard(){
+  return '<div class="card"><div class="sec-title">🔒 账号安全 <span class="st-sub">仅家长可操作</span></div>'
+    +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">家长密码用于进入本后台，只保存在本机、不会上传。'
+    +'修改后请记住新密码；所有学习数据同样只存在本机。</div>'
+    +'<button class="btn ghost block" data-act="changePin">修改家长密码</button></div>';
+}
+/* 按 parentTab 返回当前分类的 HTML；内容全部来自重组前的 9 块卡片，
+   出题设置通过参数化复用 VIEWS_setup()，没有复制第二份出题代码。 */
+function parentBody(){
+  if(parentTab==="stats"){
+    /* 详细统计：复用 VIEWS_stats() 的完整内容（趋势图 / 分运算 / 薄弱知识点 / 最近练习），
+       把独立页主标题换成「📊 详细统计」，再并入家长后台原来的「学习报告」简版卡。 */
+    var statsHtml=VIEWS_stats().replace(/^<div class="sec-title">📊 学习报告/,'<div class="sec-title">📊 详细统计');
+    return statsHtml+parentReportCard();
+  }
+  if(parentTab==="reward"){
+    return '<div class="tiny muted" style="margin-bottom:10px">当前每日目标：'+((S.profile&&S.profile.dailyGoal)||100)+' 题（在下方修改）</div>'
+      +dailyGoalCardHtml()+parentDailyPrizeInfoCard()+parentDailyPrizeCard();
+  }
+  if(parentTab==="prize")return parentPrizeCard()+parentShopPriceCard();
+  if(parentTab==="review")return parentReviewCard();
+  if(parentTab==="display")return parentDisplayCard();
+  if(parentTab==="account")return parentAccountCard();
+  /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「奖励」tab） */
+  return VIEWS_setup({hideDailyGoal:true});
+}
+VIEWS_parent=function(){
+  var p=S.profile;
+  /* 首次进入自动预设默认奖品：同样按"设置当天"记录起算基准 */
+  if(!p.prizes||!p.prizes.length){
+    var baseNow=(typeof p.starsEarnedTotal==="number"&&isFinite(p.starsEarnedTotal))?Math.max(0,Math.floor(p.starsEarnedTotal)):0;
+    p.prizes=DEFAULT_PRIZES.map(function(x){return {id:x.id,icon:x.icon,name:x.name,cost:x.cost,desc:x.desc,baseStars:baseNow}});
+    save();
+  }
+  var h='<div class="sec-title">🔒 家长后台 <span class="st-sub">仅家长可操作 · 分类管理</span></div>';
+  h+='<div class="tabbar ptabs" id="pTabs">'
+    +PARENT_TABS.map(function(t){return '<button class="tb'+(parentTab===t[0]?" on":"")+'" data-pt="'+t[0]+'">'+t[1]+"</button>"}).join("")
+    +"</div>";
+  h+='<div id="pBody">'+parentBody()+"</div>";
   return h;
 };
 
@@ -3625,32 +3721,56 @@ function bindRewardBody(){
   bindCommon(); /* 切换 tab 后 #rBody 被重建，重新绑定 data-nav / data-act */
   document.querySelectorAll("[data-buy]").forEach(function(b){b.onclick=function(){buyItem(b.getAttribute("data-buy"))}});
 }
-BIND.parent=function(){
+/* ---------- 家长后台事件绑定（第27期：tab 化后按当前分类重新绑定 #pBody） ----------
+   quiz tab 直接复用 BIND.setup（末尾的 bindCommon 会绑定 data-act，保证「开始练习」可用）；
+   其余 tab 一律显式绑定自定义 onclick，不调用 bindCommon —— 它会把 addPrize /
+   saveShopPrices / changePin 等自定义 onclick 覆盖成 handleAct（重组前也是如此）。 */
+function bindParentTabs(){
+  document.querySelectorAll("[data-pt]").forEach(function(b){
+    b.onclick=function(){
+      parentTab=b.getAttribute("data-pt");
+      document.querySelectorAll("[data-pt]").forEach(function(x){x.classList.remove("on")});
+      b.classList.add("on");
+      var body=$("#pBody");
+      if(body)body.innerHTML=parentBody();
+      bindParentBody();
+      var main=$("#main");if(main)main.scrollTop=0;
+    };
+  });
+}
+function bindDailyGoal(){
   var saveBtn=document.querySelector('[data-act="saveGoal"]');
   if(saveBtn)saveBtn.onclick=function(){
-    var v=parseInt($("#dailyGoalInput").value,10);
+    var el=$("#dailyGoalInput");
+    if(!el){toast("找不到每日目标输入框");return}
+    var v=parseInt(el.value,10);
     if(isNaN(v)||v<20||v>200){toast("请输入 20-200 之间的数字");return}
     S.profile.dailyGoal=v;save();toast("每日目标已设为 "+v+" 题 ✅");
   };
+}
+function bindPrizeForm(){
   var addBtn=document.querySelector('[data-act="addPrize"]');
   if(addBtn)addBtn.onclick=function(){
-    var icon=$("#newPrizeIcon").value.trim()||"🎁";
-    var name=$("#newPrizeName").value.trim();
-    var cost=parseInt($("#newPrizeCost").value,10);
-    var desc=$("#newPrizeDesc").value.trim()||"";
+    var icon=formVal("newPrizeIcon")||"🎁";
+    var name=formVal("newPrizeName");
+    var cost=parseInt(formVal("newPrizeCost"),10);
+    var desc=formVal("newPrizeDesc");
     if(!name){toast("请填写奖品名称");return}
     if(isNaN(cost)||cost<1){toast("请填写有效的星数");return}
     addPrize(icon,name,cost,desc);
   };
-  /* 每日实物奖品：新增表单 + 删除按钮（BIND.parent 不调用 bindCommon，必须显式绑定） */
+  document.querySelectorAll("[data-delprize]").forEach(function(b){
+    b.onclick=function(){removePrize(b.getAttribute("data-delprize"))};
+  });
+}
+function bindDailyPrizeForm(){
   var addDailyBtn=document.querySelector('[data-act="addDailyPrize"]');
   if(addDailyBtn)addDailyBtn.onclick=function(){addDailyPrizeFromForm()};
   document.querySelectorAll("[data-deldailyprize]").forEach(function(b){
     b.onclick=function(){removeDailyPrize(b.getAttribute("data-deldailyprize"))};
   });
-  document.querySelectorAll("[data-delprize]").forEach(function(b){
-    b.onclick=function(){removePrize(b.getAttribute("data-delprize"))};
-  });
+}
+function bindRedeemReview(){
   document.querySelectorAll("[data-approve]").forEach(function(b){
     b.onclick=function(){approveRedeem(parseInt(b.getAttribute("data-approve"),10))};
   });
@@ -3660,19 +3780,33 @@ BIND.parent=function(){
   document.querySelectorAll("[data-reject]").forEach(function(b){
     b.onclick=function(){rejectRedeem(parseInt(b.getAttribute("data-reject"),10))};
   });
+}
+function bindShopPriceForm(){
   document.querySelectorAll("[data-saveprice]").forEach(function(b){
     b.onclick=function(){saveShopPrice(b.getAttribute("data-saveprice"))};
   });
   var spAll=document.querySelector('[data-act="saveShopPrices"]');
   if(spAll)spAll.onclick=function(){saveShopPrices()};
+}
+function bindChangePin(){
   var cpBtn=document.querySelector('[data-act="changePin"]');
   if(cpBtn)cpBtn.onclick=function(){changePin()};
-  /* 家长后台的页面跳转入口（出题设置 / 详细统计）；
-     只绑定 data-nav，不调用 bindCommon（它会覆盖上面 saveGoal / addPrize 等自定义 onclick） */
+}
+function bindParentBody(){
+  if(parentTab==="quiz"){BIND.setup();return}
+  if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm()}
+  else if(parentTab==="prize"){bindPrizeForm();bindShopPriceForm()}
+  else if(parentTab==="review"){bindRedeemReview()}
+  else if(parentTab==="display"){bindPrefSwitches()}
+  else if(parentTab==="account"){bindChangePin()}
+  /* stats 为纯展示（趋势图 / 分运算 / 薄弱知识点 / 最近练习 / 学习概览），无交互控件 */
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
   });
-  bindPrefSwitches();   /* 第17期：家长后台「显示与声音」开关 */
+}
+BIND.parent=function(){
+  bindParentTabs();
+  bindParentBody();
 };
 BIND.setup=function(){
   var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
@@ -3690,7 +3824,7 @@ BIND.setup=function(){
     cur.termCount=parseInt(b.getAttribute("data-term"),10)===3?3:2;
     while(cur.ranges.length<3)cur.ranges.push({min:cur.ranges[0].min,max:cur.ranges[0].max});
     while(cur.opSlots.length<2)cur.opSlots.push(cur.opSlots[0].slice());
-    S.lastCondition=cur;save();go("setup");
+    S.lastCondition=cur;save();rerenderSetupPage();
   }});
   /* 每个运算符位置单独选运算 */
   document.querySelectorAll("[data-slot]").forEach(function(b){b.onclick=function(){
@@ -3878,7 +4012,8 @@ function buyItem(id){
         {id:"trial_prize_3",icon:"\ud83c\udf81",name:"乐高套装",cost:120,desc:"大颗粒积木",baseStars:610}
       ],
       pendingRedeems:[],
-      shopPrices:{veh_bike:8,toy_bear:6,curio_jar:9},
+      /* 第27期：默认价 ×10，预置自定义价同步 ×10；带迁移标记，避免 load() 再乘一次 */
+      shopPrices:{veh_bike:80,toy_bear:60,curio_jar:90},shopPricesScaled:true,
       redeemNotified:{},
       dailyBoxDate:"",dailyBoxUsed:false,
       travel:{gas:2,tickets:1,todayDate:"",pickedToday:false,currentCity:"beijing",

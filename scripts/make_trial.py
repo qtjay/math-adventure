@@ -64,7 +64,8 @@ inject = r'''/* ===== 试用页：注入「已学习」演示数据 + 每次恢�
         {id:"trial_prize_3",icon:"\ud83c\udf81",name:"乐高套装",cost:120,desc:"大颗粒积木",baseStars:610}
       ],
       pendingRedeems:[],
-      shopPrices:{veh_bike:8,toy_bear:6,curio_jar:9},
+      /* 第27期：默认价 ×10，预置自定义价同步 ×10；带迁移标记，避免 load() 再乘一次 */
+      shopPrices:{veh_bike:80,toy_bear:60,curio_jar:90},shopPricesScaled:true,
       redeemNotified:{},
       dailyBoxDate:"",dailyBoxUsed:false,
       travel:{gas:2,tickets:1,todayDate:"",pickedToday:false,currentCity:"beijing",
