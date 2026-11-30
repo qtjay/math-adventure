@@ -533,6 +533,168 @@ function redeemReadyPrizes(p){
 }
 /* 去重键包含门槛与起算基准：新奖品、门槛变化、基准变化都能再提醒一次 */
 function prizeNotifyKey(pr){return String(pr.id)+"@"+prizeCost(pr)+"@"+prizeBase(pr)}
+
+/* ---------- 每日实物奖品（当日星制：家长设置一次，每天自动判定并生成待领取记录） ----------
+   设计要点：
+   1) 判定口径只用 p.todayStars（rollDate() 每天 0 点归零），与累计星制奖品互不影响；
+   2) 去重双保险：配置对象自带 lastGrantedDate + 独立映射 dailyPrizeGranted[id] = YYYY-MM-DD；
+   3) 每日奖品 id 统一以 "dp_" 开头，避开累计奖品 DEFAULT_PRIZES 的 "dp1..dp5" 命名空间；
+   4) pendingRedeems 新记录带 kind:"daily" 与 date，供兑换审核区分两类，且不影响原有累计奖品逻辑。 */
+/* 门槛归一化：非法值（0 / 负数 / NaN / 超大 / 非数字）一律安全回退默认 10，范围 1~500 */
+function normalizeNeedStars(raw){
+  var v=raw;
+  if(typeof v==="string"){
+    var s=v.trim();
+    if(!/^[0-9]+$/.test(s))return 10;
+    v=parseInt(s,10);
+  }
+  if(typeof v!=="number"||!isFinite(v))return 10;
+  v=Math.floor(v);
+  if(v<1||v>500)return 10;
+  return v;
+}
+function dailyPrizeNeedStars(dp){return normalizeNeedStars(dp?dp.needStars:0)}
+/* 发放日期映射：老存档 / 脏数据一律补空对象 */
+function dailyGrantedMap(p){
+  var m=p&&p.dailyPrizeGranted;
+  if(!m||typeof m!=="object"||Array.isArray(m)){m={};if(p)p.dailyPrizeGranted=m}
+  return m;
+}
+/* 该每日奖品是否已有「当天」未完结的待领取记录。
+   按天判定（date 缺省为 today()）：家长审核滞后产生的历史 pending 记录不会阻塞后续日期，
+   同一天仍由 checkDailyPrizeGrants 的 ② 发放标记 + 本检查构成双保险。
+   记录日期取值：自带 date 优先；无 date 的老记录仅当 kind==="daily" 时用 ts 换算日期，
+   避免老存档里的普通累计奖品记录误伤。 */
+function dailyPrizeHasPending(p,dp,date){
+  if(!dp)return false;
+  var t=date||today();
+  var id=String(dp.id||""),list=(p&&Array.isArray(p.pendingRedeems))?p.pendingRedeems:[];
+  for(var i=0;i<list.length;i++){
+    var r=list[i];
+    if(!r||String(r.prizeId||"")!==id)continue;
+    if(r.status==="rejected"||r.status==="fulfilled")continue;
+    var rd="";
+    if(typeof r.date==="string"&&r.date)rd=r.date;
+    else if(r.kind==="daily"&&typeof r.ts==="number"&&isFinite(r.ts)){
+      var d=new Date(r.ts);
+      rd=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+    }
+    if(rd!==t)continue;
+    return true;
+  }
+  return false;
+}
+/* 今日（或尚未处理完）的每日奖品待领取记录，供首页只读提示 */
+function dailyPendingRedeems(p){
+  var out=[],t=today(),list=(p&&Array.isArray(p.pendingRedeems))?p.pendingRedeems:[];
+  for(var i=0;i<list.length;i++){
+    var r=list[i];
+    if(!r||r.kind!=="daily")continue;
+    if(r.status!=="pending"&&r.status!=="approved")continue;
+    if(r.date&&r.date!==t)continue;
+    out.push(r);
+  }
+  return out;
+}
+/* rollDate() 每次调用时清理映射：只保留今天仍存在的配置，避免无限增长 */
+function pruneDailyPrizeGrants(p,t){
+  if(!p)return;
+  var m=(p.dailyPrizeGranted&&typeof p.dailyPrizeGranted==="object"&&!Array.isArray(p.dailyPrizeGranted))?p.dailyPrizeGranted:{};
+  var list=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[],ids={},out={};
+  for(var i=0;i<list.length;i++){if(list[i]&&list[i].id)ids[String(list[i].id)]=true}
+  Object.keys(m).forEach(function(k){if(ids[k]&&m[k]===t)out[k]=t});
+  p.dailyPrizeGranted=out;
+}
+/* 核心：遍历每日奖品，全部条件满足才生成一条 pendingRedeem；同一天同一奖品只发一次。
+   只生成记录 + toast，绝不弹 modal（避免答题进行中被打断）。 */
+function checkDailyPrizeGrants(){
+  var p=(S&&S.profile)?S.profile:null;
+  if(!p)return 0;
+  var list=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[];
+  if(!list.length)return 0;
+  if(!Array.isArray(p.pendingRedeems))p.pendingRedeems=[];
+  var granted=dailyGrantedMap(p),t=today();
+  var ts=p.todayStars;
+  if(typeof ts!=="number"||!isFinite(ts)||ts<0)ts=0;
+  ts=Math.floor(ts);
+  /* 自增 id：大于所有现存记录，保证 approveRedeem / fulfillRedeem 的 parseInt 匹配 */
+  var maxId=0;
+  for(var k=0;k<p.pendingRedeems.length;k++){
+    var n=Number(p.pendingRedeems[k]&&p.pendingRedeems[k].id);
+    if(isFinite(n)&&n>maxId)maxId=n;
+  }
+  var nextId=Math.max(Date.now(),maxId+1),added=0,names=[];
+  for(var i=0;i<list.length;i++){
+    var dp=list[i];
+    if(!dp||typeof dp!=="object")continue;
+    var id=String(dp.id||"");
+    if(!id)continue;
+    var need=dailyPrizeNeedStars(dp);
+    if(ts<need)continue;                                   /* ① 当日星星达到门槛 */
+    if(granted[id]===t||dp.lastGrantedDate===t)continue;   /* ② 今天还没发过 */
+    if(dailyPrizeHasPending(p,dp,t))continue;              /* ③ 当天没有审核中 / 未完结记录（不追溯历史日期） */
+    p.pendingRedeems.push({
+      id:nextId++,prizeId:id,prizeName:String(dp.name||"每日奖品"),
+      prizeCost:need,ts:Date.now(),status:"pending",kind:"daily",date:t
+    });
+    granted[id]=t;
+    dp.lastGrantedDate=t;
+    added++;
+    names.push("「"+esc(dp.name||"每日奖品")+"」");
+  }
+  if(added>0){
+    p.dailyPrizeGranted=granted;
+    save();
+    toast("🎉 今日达成，已生成待领取："+names.join("、")+"（等家长确认发放）",true);
+    /* 答题中不打断；专注模式下不播动画（confetti 内部亦有 focusMode 保护） */
+    if(curPage!=="practice"){
+      SFX.star();
+      if(!p.focusMode)confetti(80);
+    }
+  }
+  return added;
+}
+/* 表单取值：元素缺失时安全返回空串 */
+function formVal(id){var el=$("#"+id);return el?String(el.value==null?"":el.value).trim():""}
+function addDailyPrizeFromForm(){
+  var icon=formVal("newDailyPrizeIcon")||"🎁";
+  var name=formVal("newDailyPrizeName");
+  var raw=formVal("newDailyPrizeNeed");
+  var desc=formVal("newDailyPrizeDesc");
+  if(!name){toast("请填写每日奖品名称");return}
+  if(!/^[0-9]+$/.test(raw)){toast("所需当日星星需为 1-500 的整数");return}
+  var n=parseInt(raw,10);
+  if(isNaN(n)||n<1||n>500){toast("所需当日星星需为 1-500 的整数");return}
+  addDailyPrize(icon,name,n,desc);
+}
+function addDailyPrize(icon,name,needStars,desc){
+  var p=S.profile;
+  if(!Array.isArray(p.dailyPrizes))p.dailyPrizes=[];
+  dailyGrantedMap(p);
+  var id="dp_"+Date.now()+"_"+rnd(100,999),dup=true;
+  while(dup){
+    dup=false;
+    for(var i=0;i<p.dailyPrizes.length;i++){if(p.dailyPrizes[i]&&p.dailyPrizes[i].id===id){dup=true;break}}
+    if(dup)id="dp_"+Date.now()+"_"+rnd(100,999);
+  }
+  var need=normalizeNeedStars(needStars);
+  p.dailyPrizes.push({id:id,icon:icon||"🎁",name:String(name||"每日奖品"),
+    desc:String(desc||""),needStars:need,lastGrantedDate:""});
+  save();
+  toast("已添加每日奖品「"+esc(name)+"」✅ · 当日 "+need+"⭐ 自动生效");
+  /* 配置时若今日星星已达标，立即补发，不必等下一次答题 */
+  checkDailyPrizeGrants();
+  showParentPanel();
+}
+function removeDailyPrize(id){
+  var p=S.profile,key=String(id||"");
+  p.dailyPrizes=(Array.isArray(p.dailyPrizes)?p.dailyPrizes:[]).filter(function(dp){return dp&&String(dp.id)!==key});
+  delete dailyGrantedMap(p)[key];
+  /* 已生成的 pendingRedeems 一律保留：家长仍需审核 / 发放 */
+  save();toast("每日奖品已删除（已生成的待领取记录保留）");
+  showParentPanel();
+}
+
 /* 兼容老存档：取不到或不合法时安全返回空对象 */
 function bagInv(){
   var p=(S&&S.profile)?S.profile:null;
@@ -894,6 +1056,7 @@ function defaults(){
       stars:0,starsEarnedTotal:0,todayStars:0,streak:0,streakShield:1,
       dailyGoal:100,dailyGoalReached:false,food:0,parentPin:"",
       prizes:[],pendingRedeems:[],shopPrices:{},redeemNotified:{},
+      dailyPrizes:[],dailyPrizeGranted:{},
       dailyBoxDate:"",dailyBoxUsed:false,
       travel:travelDefaults()
     },
@@ -933,6 +1096,27 @@ function load(){
     /* 达标提醒去重表：老存档补空对象 */
     var rn=S.profile.redeemNotified;
     S.profile.redeemNotified=(rn&&typeof rn==="object"&&!Array.isArray(rn))?rn:{};
+    /* 每日实物奖品（当日星制）：老存档补空数组 / 空映射，过滤非法项并补齐字段。
+       id 统一收敛到 "dp_" 前缀，避免与累计奖品 DEFAULT_PRIZES 的 dp1..dp5 撞名。 */
+    var rawDaily=Array.isArray(S.profile.dailyPrizes)?S.profile.dailyPrizes:[];
+    var dailyIds={};
+    S.profile.dailyPrizes=rawDaily.filter(function(dp){return dp&&typeof dp==="object"}).map(function(dp,i){
+      var id=String(dp.id||"").trim();
+      if(!id)id="dp_legacy_"+i;
+      else if(id.indexOf("dp_")!==0)id="dp_"+id;
+      if(dailyIds[id])id=id+"_"+i;
+      dailyIds[id]=true;
+      return {id:id,icon:String(dp.icon||"🎁"),name:String(dp.name||"每日奖品"),
+        desc:String(dp.desc||""),needStars:normalizeNeedStars(dp.needStars),
+        lastGrantedDate:(typeof dp.lastGrantedDate==="string")?dp.lastGrantedDate:""};
+    });
+    var rawGranted=S.profile.dailyPrizeGranted,cleanGranted={};
+    if(rawGranted&&typeof rawGranted==="object"&&!Array.isArray(rawGranted)){
+      Object.keys(rawGranted).forEach(function(k){
+        if(dailyIds[k]&&typeof rawGranted[k]==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(rawGranted[k]))cleanGranted[k]=rawGranted[k];
+      });
+    }
+    S.profile.dailyPrizeGranted=cleanGranted;
     S.profile.streakShield=S.profile.streakShield!=null?S.profile.streakShield:1;
     /* 食物份数：老存档补 0；脏数据（非数字 / 负数 / NaN / 无穷）一律安全归 0 */
     S.profile.food=(typeof S.profile.food==="number"&&isFinite(S.profile.food)&&S.profile.food>=0)?Math.floor(S.profile.food):0;
@@ -962,6 +1146,9 @@ function rollDate(){
   if(p.travel&&p.travel.todayDate!==t){
     p.travel.pickedToday=false;p.travel.todayDate=t;
   }
+  /* 日期变更后清理每日奖品发放映射（过期项 / 已删除配置），避免无限增长；
+     todayStars 已在上方归零，次日门槛可重新达标。 */
+  pruneDailyPrizeGrants(p,t);
   save();
 }
 
@@ -2026,6 +2213,8 @@ function renderNav(){
 }
 function go(page,fromHistory){
   if(!fromHistory)pushNav(page);
+  /* 每日实物奖品兜底：任何页面渲染前补发一次（含启动、跨天首次打开、数据被直接改动） */
+  checkDailyPrizeGrants();
   curPage=page;renderNav();
   if(page==="parent"){
     $("#view").innerHTML='<div class="page"><div class="card center" style="padding:40px"><div style="font-size:48px">🔒</div><div class="muted" style="margin-top:10px">家长后台需要密码验证</div></div></div>';
@@ -2155,6 +2344,15 @@ VIEWS_home=function(){
     h+='<div class="redeem-banner"><div class="rb-title">🎉 可以兑换'+readyNames+'啦！</div>'
       +'<div class="rb-sub">这些实物奖品的星星已经攒够，快去奖励中心找家长兑换吧～</div>'
       +'<button class="btn primary block" data-act="goPrizeCenter">去兑换 →</button></div>';
+  }
+  /* [顶部] 每日实物奖品：今日已自动生成待领取记录时只读提示（独立卡片，不改动上方横幅） */
+  var dailyPending=dailyPendingRedeems(p);
+  if(dailyPending.length){
+    var dailyNames=dailyPending.map(function(r){return "「"+esc(r.prizeName)+"」"}).join("、");
+    h+='<div class="card" style="margin-bottom:14px;border:2px solid #FFC542;background:linear-gradient(135deg,#FFF9E6,#FFF0F5)">'
+      +'<div class="sec-title">🌟 今日每日实物奖品 <span class="st-sub">已自动生成待领取</span></div>'
+      +'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">今日达成 '+dailyNames+'：记录已生成，等家长在后台「兑换审核」确认后发放 🎁</div>'
+      +'<button class="btn primary block" data-act="goPrizeCenter">去奖励中心看看 →</button></div>';
   }
   /* 【1】开始练习 */
   h+='<div class="hero" style="margin-bottom:14px"><h2>你好，'+esc(p.nickname)+'！👋</h2><p>今天也来一场算术冒险吧～</p><button class="btn" data-act="quickstart">🚀 开始练习</button></div>';
@@ -2564,6 +2762,7 @@ function submitAnswer(choiceVal,btnEl){
   s.answers.push({correct:correct});
   if(correct){p.stars++;p.starsEarnedTotal++;p.todayStars=(p.todayStars||0)+1}
   save();updateHeader();checkDailyTasks();
+  checkDailyPrizeGrants();   /* 答对加星后：当日星星达标即自动生成每日奖品待领取记录 */
   setTimeout(function(){
     if(!SESSION||SESSION.finished)return;
     s.locked=false;s.index++;
@@ -2796,27 +2995,56 @@ function rewardBody(){
     var ph='<div class="card"><div class="sec-title">🎁 实物奖励 <span class="st-sub">家长设置 · 只读展示 · 共 '+prizes.length+" 件</span></div>"
       +'<div class="tiny muted" style="margin-bottom:10px">每件奖品从家长设置那天开始单独攒星星；攒够后点「兑换」申请，家长核对发奖，星星不会减少 ⭐</div>';
     if(!prizes.length){
-      ph+='<div class="empty"><span class="ee">🎁</span>家长还没有设置实物奖品，请家长到「家长后台」添加吧～</div></div>';
-      return ph;
+      ph+='<div class="empty"><span class="ee">🎁</span>家长还没有设置实物奖品，请家长到「家长后台」添加吧～</div>';
+    }else{
+      prizes.forEach(function(pr){
+        var prog=prizeProgress(pr,p),cost=prizeCost(pr),base=prizeBase(pr),left=Math.max(0,cost-prog);
+        var pct=clamp(Math.round(prog/cost*100),0,100);
+        var pending=prizeHasPending(p,pr);
+        ph+='<div class="prize-row">'
+          +'<div class="item" style="border-bottom:0;padding:0 0 8px">'
+          +'<div class="ic-box" style="background:var(--brand-l);font-size:26px">'+esc(pr.icon)+"</div>"
+          +'<div class="grow"><div class="t1">'+esc(pr.name)+" · 需要 "+cost+"⭐</div>"
+          +'<div class="t2">'+esc(pr.desc||"")+" · 起算基准 "+base+"⭐</div></div></div>"
+          +'<div class="row between" style="margin-bottom:5px"><span class="tiny muted">当前进度</span>'
+          +'<b style="color:var(--brand-d)">'+prog+" / "+cost+" ⭐</b></div>"
+          +'<div class="progress gift" style="margin-bottom:8px"><i style="width:'+pct+'%"></i></div>'
+          +'<div class="row between">';
+        if(pending)ph+='<span class="tag gray">申请中 · 等家长确认</span>';
+        else if(prog>=cost)ph+='<span class="tag g">✅ 可以兑换啦</span><button class="btn sm primary" data-redeem="'+esc(pr.id)+'">兑换</button>';
+        else ph+='<span class="tag gray">还差 '+left+"⭐</span>";
+        ph+="</div></div>";
+      });
     }
-    prizes.forEach(function(pr){
-      var prog=prizeProgress(pr,p),cost=prizeCost(pr),base=prizeBase(pr),left=Math.max(0,cost-prog);
-      var pct=clamp(Math.round(prog/cost*100),0,100);
-      var pending=prizeHasPending(p,pr);
-      ph+='<div class="prize-row">'
-        +'<div class="item" style="border-bottom:0;padding:0 0 8px">'
-        +'<div class="ic-box" style="background:var(--brand-l);font-size:26px">'+esc(pr.icon)+"</div>"
-        +'<div class="grow"><div class="t1">'+esc(pr.name)+" · 需要 "+cost+"⭐</div>"
-        +'<div class="t2">'+esc(pr.desc||"")+" · 起算基准 "+base+"⭐</div></div></div>"
-        +'<div class="row between" style="margin-bottom:5px"><span class="tiny muted">当前进度</span>'
-        +'<b style="color:var(--brand-d)">'+prog+" / "+cost+" ⭐</b></div>"
-        +'<div class="progress gift" style="margin-bottom:8px"><i style="width:'+pct+'%"></i></div>'
-        +'<div class="row between">';
-      if(pending)ph+='<span class="tag gray">申请中 · 等家长确认</span>';
-      else if(prog>=cost)ph+='<span class="tag g">✅ 可以兑换啦</span><button class="btn sm primary" data-redeem="'+esc(pr.id)+'">兑换</button>';
-      else ph+='<span class="tag gray">还差 '+left+"⭐</span>";
-      ph+="</div></div>";
-    });
+    ph+="</div>";
+    /* 每日实物奖品（只读）：按「当日获得星星」显示今日进度与待领取状态，不提供手动兑换按钮 */
+    var dps=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[];
+    var dToday=(typeof p.todayStars==="number"&&isFinite(p.todayStars))?Math.max(0,Math.floor(p.todayStars)):0;
+    ph+='<div class="card"><div class="sec-title">🌟 每日实物奖品 <span class="st-sub">家长设置一次 · 每天自动生效 · 共 '+dps.length+" 件</span></div>"
+      +'<div class="tiny muted" style="line-height:1.8;margin-bottom:10px">按「当日获得星星」判定（每天 0 点自动归零）；达到门槛会自动生成一条待领取记录，家长在后台审核确认后发放，星星不会减少 ⭐</div>';
+    if(!dps.length){
+      ph+='<div class="empty" style="padding:20px"><span class="ee">🌟</span>家长还没有设置每日实物奖品，请家长到「家长后台 · 每日实物奖品」添加吧～</div>';
+    }else{
+      dps.forEach(function(dp){
+        var need=dailyPrizeNeedStars(dp),pct=clamp(Math.round(dToday/need*100),0,100);
+        var grantedToday=!!(p.dailyPrizeGranted&&p.dailyPrizeGranted[dp.id]===today());
+        var pending=dailyPrizeHasPending(p,dp);
+        ph+='<div class="prize-row">'
+          +'<div class="item" style="border-bottom:0;padding:0 0 8px">'
+          +'<div class="ic-box" style="background:var(--yellow-l);font-size:26px">'+esc(dp.icon||"🎁")+"</div>"
+          +'<div class="grow"><div class="t1">'+esc(dp.name||"每日奖品")+" · 当日 "+need+"⭐</div>"
+          +'<div class="t2">'+esc(dp.desc||"")+" · 每天重新计算</div></div></div>"
+          +'<div class="row between" style="margin-bottom:5px"><span class="tiny muted">今日进度</span>'
+          +'<b style="color:var(--brand-d)">'+Math.min(dToday,need)+" / "+need+" ⭐</b></div>"
+          +'<div class="progress gift" style="margin-bottom:8px"><i style="width:'+pct+'%"></i></div>'
+          +'<div class="row between">';
+        if(pending)ph+='<span class="tag gray">已生成待领取 · 等家长确认</span>';
+        else if(grantedToday)ph+='<span class="tag g">✅ 今日已达成（记录已处理）</span>';
+        else if(dToday>=need)ph+='<span class="tag y">今日已达标，待生成</span>';
+        else ph+='<span class="tag gray">今日还差 '+(need-dToday)+"⭐</span>";
+        ph+="</div></div>";
+      });
+    }
     ph+="</div>";
     return ph;
   }
@@ -2935,6 +3163,7 @@ function checkDailyGoalReached(){
   if(tix>0)t.tickets=(t.tickets||0)+tix;
   toast("🎯 今日达标！+2⭐ · 🍖 食物 +2 · ⛽ +1 汽油"+(tix>0?" · ✈️ +"+tix+" 机票":""),true);
   save();updateHeader();
+  checkDailyPrizeGrants();   /* 每日达标 +2⭐ 后补一次判定 */
   confetti(150);fireworks(3);halo();
   speak("achieve","达标");
   if(!p.dailyBoxUsed){
@@ -2956,6 +3185,7 @@ function drawBox(onClose){
   var result=win?boxPool[rnd(0,1)]:boxPool[rnd(2,4)];
   if(result.stars>0){p.stars+=result.stars;p.starsEarnedTotal+=result.stars;p.todayStars=(p.todayStars||0)+result.stars}
   save();updateHeader();
+  checkDailyPrizeGrants();   /* 盲盒中奖加星后补一次判定 */
   modal('<div class="mi" style="font-size:40px">🎁</div><h3>每日盲盒</h3>'
     +'<p>点击礼物盒翻开你的惊喜！</p>'
     +'<div id="boxCard" style="width:100px;height:130px;border-radius:16px;background:linear-gradient(135deg,var(--brand),var(--yellow));display:grid;place-items:center;font-size:48px;color:#fff;box-shadow:var(--shadow);cursor:pointer;margin:10px auto;animation:float 1.5s ease-in-out infinite;transition:transform .3s">🎁</div>'
@@ -3233,6 +3463,35 @@ VIEWS_parent=function(){
     +'⭐ 努力星 +2 · ⛽ 汽油 +1（点亮相邻世界地点）· 🎁 每日盲盒 1 个<br>'
     +'✈️ 机票：连续达标 3/7/14/30 天各 +1，或超额完成（达目标 1.5 倍）额外 +1<br>'
     +'💡 汽油/机票仅由每日达标自动发放，商城不再售卖</div></div>';
+  /* 每日实物奖品：家长设置一次即可，之后每天按「当日星星」自动判定并生成待领取记录 */
+  var dParentStars=(typeof p.todayStars==="number"&&isFinite(p.todayStars))?Math.max(0,Math.floor(p.todayStars)):0;
+  var dParentList=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[];
+  h+='<div class="card"><div class="sec-title">🎁 每日实物奖品 <span class="st-sub">设置一次 · 每天自动生效</span></div>'
+    +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">家长在这里设置一次即可：'
+    +'每天孩子「当日获得星星」达到门槛时，系统自动生成一条待领取记录（在下方「📋 兑换审核」确认发放），'
+    +'第二天星星归零后重新判定，<b>无需每天重新设置</b>。<br>'
+    +'💡 与下方「实际奖品管理」的累计星制奖品互不影响；删除配置不会删除已生成的待领取记录。</div>';
+  if(dParentList.length){
+    dParentList.forEach(function(dp){
+      var need=dailyPrizeNeedStars(dp);
+      var grantedToday=!!(p.dailyPrizeGranted&&p.dailyPrizeGranted[dp.id]===today());
+      h+='<div class="item"><div class="ic-box" style="background:var(--yellow-l);font-size:24px">'+esc(dp.icon||"🎁")+'</div>'
+        +'<div class="grow"><div class="t1">'+esc(dp.name||"每日奖品")+' · 当日 '+need+'⭐</div>'
+        +'<div class="t2">'+esc(dp.desc||"")+'</div>'
+        +'<div class="t2">今日进度 '+Math.min(dParentStars,need)+'/'+need+'⭐ · '
+        +(grantedToday?'<span class="tag g">今日已生成待领取</span>':'<span class="tiny muted">今日未达成</span>')+'</div></div>'
+        +'<button class="btn sm ghost" data-deldailyprize="'+esc(dp.id)+'">删除</button></div>';
+    });
+  }else{
+    h+='<div class="empty" style="padding:16px"><span class="ee">🌟</span>还没有配置每日实物奖品，在下方添加一件吧～</div>';
+  }
+  h+='<div class="divider"></div><div class="label">新增每日奖品 <span class="hint">门槛为「当日获得星星」，1-500 的整数</span></div>'
+    +'<div class="row wrap" style="gap:8px;margin-bottom:8px">'
+    +'<input type="text" id="newDailyPrizeIcon" placeholder="🎁" style="width:60px;flex:none;text-align:center;font-size:18px">'
+    +'<input type="text" id="newDailyPrizeName" placeholder="奖品名称" style="flex:1;min-width:100px">'
+    +'<input type="number" id="newDailyPrizeNeed" placeholder="当日星" min="1" max="500" step="1" style="width:90px;flex:none"></div>'
+    +'<input type="text" id="newDailyPrizeDesc" placeholder="奖品描述（可选）" style="margin-bottom:8px">'
+    +'<button class="btn sm green block" data-act="addDailyPrize">添加每日奖品</button></div>';
   /* 实际奖品管理：显示起算基准 / 当前进度 / 所需星 */
   h+='<div class="card"><div class="sec-title">🎁 实际奖品管理 <span class="st-sub">每件奖品自设置之日起单独计算 · 达标可兑换（不扣星）</span></div>';
   if(p.prizes.length){
@@ -3280,7 +3539,8 @@ VIEWS_parent=function(){
     sorted.forEach(function(r){
       var dt=fmtDate(r.ts);
       h+='<div class="item"><div class="ic-box" style="background:var(--yellow-l)">🎁</div>'
-        +'<div class="grow"><div class="t1">'+esc(r.prizeName)+'</div><div class="t2">'+dt+' · ';
+        +'<div class="grow"><div class="t1">'+esc(r.prizeName)+(r.kind==="daily"?' <span class="tag y">每日</span>':"")+'</div>'
+        +'<div class="t2">'+dt+(r.kind==="daily"?" · 当日 "+(r.prizeCost||0)+"⭐":"")+' · ';
       if(r.status==="pending")h+='<span class="tag y">待审核</span>';
       else if(r.status==="approved")h+='<span class="tag b">已同意</span>';
       else if(r.status==="fulfilled")h+='<span class="tag g">已兑现</span>';
@@ -3372,6 +3632,12 @@ BIND.parent=function(){
     if(isNaN(cost)||cost<1){toast("请填写有效的星数");return}
     addPrize(icon,name,cost,desc);
   };
+  /* 每日实物奖品：新增表单 + 删除按钮（BIND.parent 不调用 bindCommon，必须显式绑定） */
+  var addDailyBtn=document.querySelector('[data-act="addDailyPrize"]');
+  if(addDailyBtn)addDailyBtn.onclick=function(){addDailyPrizeFromForm()};
+  document.querySelectorAll("[data-deldailyprize]").forEach(function(b){
+    b.onclick=function(){removeDailyPrize(b.getAttribute("data-deldailyprize"))};
+  });
   document.querySelectorAll("[data-delprize]").forEach(function(b){
     b.onclick=function(){removePrize(b.getAttribute("data-delprize"))};
   });
@@ -3541,6 +3807,9 @@ function handleAct(act,btn){
       go(curPage==="home"?"home":"rewards");toast("🍖 宠物吃饱了，成长值 +15");break;
     case "goPrizeCenter":
       rewardTab="prize";go("rewards");break;
+    case "addDailyPrize":
+      /* 兜底：若将来家长后台改走 bindCommon()，data-act 仍可正确新增每日奖品 */
+      addDailyPrizeFromForm();break;
     case "goPrizeTab":
       closeModal();rewardTab="prize";go("rewards");break;
   }
