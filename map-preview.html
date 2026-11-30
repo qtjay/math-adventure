@@ -2498,7 +2498,7 @@ function petSvg(st){
 }
 
 /* ---------- 视图：出题设置 ---------- */
-/* 第27期：每日目标卡抽成共用函数。独立 setup 路由与家长后台「🎁 奖励」tab 都渲染它；
+/* 第27期：每日目标卡抽成共用函数。独立 setup 路由与家长后台「🎁 实物奖品」tab 都渲染它；
    家长后台「📝 出题」tab 通过 opts.hideDailyGoal 跳过，保证全站只有一份 HTML 定义。 */
 function dailyGoalCardHtml(){
   return '<div class="card"><div class="label">🎯 每日目标</div>'
@@ -3488,8 +3488,8 @@ function rejectRedeem(id){
    当前 tab 内控件由 bindParentBody() 在每次切换后重新绑定。 */
 var parentTab="quiz";
 var PARENT_TABS=[
-  ["quiz","📝 出题"],["stats","📊 统计"],["reward","🎁 奖励"],
-  ["prize","🏆 奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"]
+  ["quiz","📝 出题"],["stats","📊 统计"],["reward","🎁 实物奖品"],
+  ["prize","🧸 虚拟奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"]
 ];
 function parentDailyPrizeInfoCard(){
   return '<div class="card"><div class="sec-title">🎁 每日奖品说明 <span class="st-sub">达标自动发放</span></div>'
@@ -3506,7 +3506,7 @@ function parentDailyPrizeCard(){
     +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">家长在这里设置一次即可：'
     +'每天孩子「当日获得星星」达到门槛时，系统自动生成一条待领取记录（在「✅ 审核」里确认发放），'
     +'第二天星星归零后重新判定，<b>无需每天重新设置</b>。<br>'
-    +'💡 与「🏆 奖品」里的累计星制奖品互不影响；删除配置不会删除已生成的待领取记录。</div>';
+    +'💡 与下方「🎁 实际奖品管理」里的累计星制实物奖品互不影响（同属本页「实物奖品」）；删除配置不会删除已生成的待领取记录。</div>';
   if(dParentList.length){
     dParentList.forEach(function(dp){
       var need=dailyPrizeNeedStars(dp);
@@ -3648,7 +3648,9 @@ function parentAccountCard(){
     +'<button class="btn ghost block" data-act="changePin">修改家长密码</button></div>';
 }
 /* 按 parentTab 返回当前分类的 HTML；内容全部来自重组前的 9 块卡片，
-   出题设置通过参数化复用 VIEWS_setup()，没有复制第二份出题代码。 */
+   出题设置通过参数化复用 VIEWS_setup()，没有复制第二份出题代码。
+   实物/虚拟归类：reward = 实物类（每日目标 / 每日奖品说明 / 每日实物奖品 / 累计星制实物奖品），
+   prize = 虚拟类（仅虚拟物品定价）；兑换审核仍为独立 review tab，两类记录用「每日」标签区分。 */
 function parentBody(){
   if(parentTab==="stats"){
     /* 详细统计：复用 VIEWS_stats() 的完整内容（趋势图 / 分运算 / 薄弱知识点 / 最近练习），
@@ -3658,13 +3660,15 @@ function parentBody(){
   }
   if(parentTab==="reward"){
     return '<div class="tiny muted" style="margin-bottom:10px">当前每日目标：'+((S.profile&&S.profile.dailyGoal)||100)+' 题（在下方修改）</div>'
-      +dailyGoalCardHtml()+parentDailyPrizeInfoCard()+parentDailyPrizeCard();
+      +dailyGoalCardHtml()+parentDailyPrizeInfoCard()+parentDailyPrizeCard()
+      +'<div class="tiny muted" style="margin:12px 0 8px">📦 实物奖品统一管理：下方为累计星制实物奖品，与上方「每日实物奖品」互不影响</div>'
+      +parentPrizeCard();
   }
-  if(parentTab==="prize")return parentPrizeCard()+parentShopPriceCard();
+  if(parentTab==="prize")return parentShopPriceCard();
   if(parentTab==="review")return parentReviewCard();
   if(parentTab==="display")return parentDisplayCard();
   if(parentTab==="account")return parentAccountCard();
-  /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「奖励」tab） */
+  /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「🎁 实物奖品」tab） */
   return VIEWS_setup({hideDailyGoal:true});
 }
 VIEWS_parent=function(){
@@ -3724,7 +3728,10 @@ function bindRewardBody(){
 /* ---------- 家长后台事件绑定（第27期：tab 化后按当前分类重新绑定 #pBody） ----------
    quiz tab 直接复用 BIND.setup（末尾的 bindCommon 会绑定 data-act，保证「开始练习」可用）；
    其余 tab 一律显式绑定自定义 onclick，不调用 bindCommon —— 它会把 addPrize /
-   saveShopPrices / changePin 等自定义 onclick 覆盖成 handleAct（重组前也是如此）。 */
+   saveShopPrices / changePin 等自定义 onclick 覆盖成 handleAct（重组前也是如此）。
+   实物/虚拟归类后：累计星制实物奖品卡（addPrize / data-delprize）已移入 reward，
+   故 reward 需同时绑定 bindDailyGoal / bindDailyPrizeForm / bindPrizeForm；
+   prize 只剩虚拟物品定价，只需 bindShopPriceForm。 */
 function bindParentTabs(){
   document.querySelectorAll("[data-pt]").forEach(function(b){
     b.onclick=function(){
@@ -3794,8 +3801,8 @@ function bindChangePin(){
 }
 function bindParentBody(){
   if(parentTab==="quiz"){BIND.setup();return}
-  if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm()}
-  else if(parentTab==="prize"){bindPrizeForm();bindShopPriceForm()}
+  if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm();bindPrizeForm()}
+  else if(parentTab==="prize"){bindShopPriceForm()}
   else if(parentTab==="review"){bindRedeemReview()}
   else if(parentTab==="display"){bindPrefSwitches()}
   else if(parentTab==="account"){bindChangePin()}
