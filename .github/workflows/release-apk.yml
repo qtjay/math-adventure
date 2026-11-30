@@ -1,7 +1,8 @@
 name: Build & Release APK
 
-# 推送 v* 标签或手动触发时：云端构建 Android debug APK 并发布到 GitHub Release。
-# 本机无需 JDK / Android SDK；构建全过程在 GitHub 托管的 ubuntu runner 上完成。
+# 推送 v* 标签或手动触发时：云端构建 Android 正式签名 release APK 并发布到 GitHub Release。
+# 签名材料来自仓库 Secrets（KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），
+# 由 zipalign + apksigner 对 assembleRelease 产出的未签名包做 v1/v2 签名；本机无需 JDK / Android SDK。
 on:
   push:
     tags:
@@ -70,7 +71,7 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
-          # 4) 写入 GITHUB_ENV，保证后续 gradlew assembleDebug 步骤能找到 SDK 与工具。
+          # 4) 写入 GITHUB_ENV，保证后续 gradlew assembleRelease / apksigner 步骤能找到 SDK 与工具。
           {
             echo "ANDROID_HOME=$ANDROID_HOME"
             echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
@@ -81,6 +82,30 @@ jobs:
       - name: npm install
         working-directory: apk
         run: npm install --no-audit --no-fund
+
+      # 版本号注入必须在 Sync web assets 之前，这样 apk/www/index.html 也带同一版本号。
+      # TAG 同时写入 GITHUB_ENV，供 Publish 步骤复用，避免两处 TAG 逻辑漂移。
+      - name: Resolve tag & inject APP_VERSION
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v0.0.${{ github.run_number }}"
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "本次版本号: $TAG"
+          # 只接受安全字符，避免 tag 含 sed 分隔符 / 转义符导致注入失败或被解释
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9A-Za-z._-]+$'; then
+            echo "::error::TAG 格式异常（$TAG），拒绝注入 APP_VERSION"
+            exit 1
+          fi
+          sed -i "s|__APP_VERSION__|${TAG}|g" index.html
+          if grep -q '__APP_VERSION__' index.html; then
+            echo "::error::版本号占位符未被完全替换"
+            exit 1
+          fi
+          grep -n 'var APP_VERSION' index.html
 
       - name: Sync web assets
         working-directory: apk
@@ -93,6 +118,44 @@ jobs:
       - name: Patch Android project
         working-directory: apk
         run: node scripts/patch-android.js
+
+      # 解码并校验签名 keystore。密码只经 env: 传递，绝不 echo / 写文件 / 落到命令行参数。
+      # keystore 落在 $RUNNER_TEMP（同一 job 内各 step 共享），由签名 step 结束时删除。
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          set +x
+          KS="$RUNNER_TEMP/release.keystore"
+          # 只校验「非空」，不打印任何 secret 的值
+          for name in KEYSTORE_B64 STORE_PASS KEY_PASS KEY_ALIAS; do
+            if [ -z "$(printenv "$name" 2>/dev/null || true)" ]; then
+              echo "::error::缺少必需的 Actions Secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          if [ ! -s "$KS" ]; then
+            echo "::error::KEYSTORE_BASE64 解码后为空或不是合法 base64"
+            exit 1
+          fi
+          # keytool -list 验证 keystore 完整、storepass 正确、alias 存在；
+          # 输出重定向到临时文件，不把 keystore 内容写进构建日志。
+          # 注意：keytool -list 不接受 -keypass，KEY_PASS 由后续 apksigner 实际验证。
+          if ! keytool -list -keystore "$KS" \
+              -storepass:env STORE_PASS -alias "$KEY_ALIAS" \
+              > "$RUNNER_TEMP/keytool.out" 2>&1; then
+            echo "::error::keystore 校验失败（storepass/alias 不匹配或文件损坏），脱敏摘要："
+            grep -Ei 'error|exception|invalid|not found|alias' "$RUNNER_TEMP/keytool.out" \
+              | head -10 >&2 || true
+            exit 1
+          fi
+          echo "::notice::release keystore 解码并校验通过（alias=$KEY_ALIAS）"
+          rm -f "$RUNNER_TEMP/keytool.out"
 
       - name: Capacitor sync
         working-directory: apk
@@ -135,12 +198,14 @@ jobs:
             "$SDKM" --list_installed 2>&1 | head -40 || true
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: apk/android
         run: |
           chmod +x ./gradlew
           set +e
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
+          # Capacitor 模板未配置 lint 基线，release 构建常因 lintVital 告警升级为错误而中断；
+          # 纯 WebView 壳无需 lint，显式 -x 排除（Gradle 对不存在的 task 会忽略 -x，不报错）。
+          ./gradlew assembleRelease -x lint -x lintVitalRelease --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             esc() {
@@ -148,7 +213,7 @@ jobs:
               s="${s//%/%25}"; s="${s//$'\r'/%0D}"; s="${s//$'\n'/%0A}"
               printf '%s' "$s"
             }
-            echo "::error::gradlew assembleDebug 退出码 $rc"
+            echo "::error::gradlew assembleRelease 退出码 $rc"
             grep -E 'FAILURE:|What went wrong|\* Try:|error:|Exception|Caused by:|Could not|Timeout' /tmp/gradle.log \
               | tail -40 | while IFS= read -r line; do echo "::error::$(esc "$line")"; done
             echo '### gradle.log (tail 100)' >> "$GITHUB_STEP_SUMMARY"
@@ -158,21 +223,105 @@ jobs:
           fi
           exit "$rc"
 
-      - name: Collect APK
+      - name: Sign release APK (zipalign + apksigner)
+        env:
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
+          set -euo pipefail
+          set +x   # 双保险：绝不回显命令；密码走 env: 形式，本身不进 argv
+          KS="$RUNNER_TEMP/release.keystore"
+          ALIGNED="$RUNNER_TEMP/aligned.apk"
+          OUT="release/math-adventure.apk"
           mkdir -p release
-          cp apk/android/app/build/outputs/apk/debug/app-debug.apk release/math-adventure.apk
-          ls -lh release/math-adventure.apk
+          # 无论成功或失败，本 step 退出时都抹掉 keystore 与中间产物
+          trap 'rm -f "$KS" "$ALIGNED"' EXIT
+
+          if [ ! -s "$KS" ]; then
+            echo "::error::未找到已解码的 release keystore（Decode release keystore 是否成功？）"
+            exit 1
+          fi
+
+          # 1) 动态探测 build-tools：可能是本步骤安装的 34.0.0，也可能是 runner 预装的更高版本
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::未探测到 apksigner（ANDROID_HOME=$ANDROID_HOME）"
+            exit 1
+          fi
+          BT="$(dirname "$APKSIGNER")"
+          ZIPALIGN="$BT/zipalign"
+          if [ ! -x "$ZIPALIGN" ]; then
+            echo "::error::同一 build-tools 目录下未找到 zipalign（$BT）"
+            exit 1
+          fi
+          echo "::notice::使用 build-tools: $BT"
+          # 薄封装：保留 apksigner / zipalign 原始命令字面，便于 QA 直接核对命令链
+          zipalign(){ "$ZIPALIGN" "$@"; }
+          apksigner(){ "$APKSIGNER" "$@"; }
+
+          # 2) 定位 assembleRelease 的未签名产物（Capacitor 模板默认 app-release-unsigned.apk，
+          #    若模板自带 signingConfig 则退化为 app-release.apk）
+          REL_DIR="apk/android/app/build/outputs/apk/release"
+          UNSIGNED=""
+          for candidate in "$REL_DIR/app-release-unsigned.apk" "$REL_DIR/app-release.apk"; do
+            if [ -s "$candidate" ]; then UNSIGNED="$candidate"; break; fi
+          done
+          if [ -z "$UNSIGNED" ]; then
+            echo "::error::未在 $REL_DIR 找到 release 产物；目录内容："
+            ls -lh "$REL_DIR" >&2 || true
+            exit 1
+          fi
+          echo "::notice::待签名产物: $UNSIGNED"
+
+          # 3) zipalign 必须在 apksigner 之前：-p 对齐未压缩 .so，-f 覆盖已有输出
+          zipalign -p -f 4 "$UNSIGNED" "$ALIGNED"
+          zipalign -c -p 4 "$ALIGNED"
+
+          # 4) v1 + v2 签名；--ks-pass/--key-pass 使用 env: 形式读取环境变量，密码不进入命令行
+          apksigner sign \
+            --ks "$KS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS \
+            --key-pass env:KEY_PASS \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --out "$OUT" "$ALIGNED"
+
+          # 5) 验签（含证书指纹，便于 QA 核对；输出不含任何密码）
+          apksigner verify --verbose --print-certs "$OUT"
+          ls -lh "$OUT"
+          sha256sum "$OUT"
+          echo "::notice::正式签名完成：$OUT"
+
+      - name: Verify signed APK
+        run: |
+          set -euo pipefail
+          APK="release/math-adventure.apk"
+          if [ ! -s "$APK" ]; then
+            echo "::error::未找到签名产物 $APK（Sign release APK 是否成功？）"
+            exit 1
+          fi
+          ls -lh "$APK"
+          # v1 签名在 META-INF 留下 .SF/.RSA 等条目；v2 签名位于 APK Signing Block，已由 apksigner verify 校验
+          if ! unzip -l "$APK" | grep -Eq 'META-INF/.*\.(RSA|DSA|EC|SF)'; then
+            echo "::error::APK 内未发现 v1 签名条目（META-INF/*.RSA/*.SF）"
+            exit 1
+          fi
+          unzip -l "$APK" | grep -E 'META-INF/.*\.(RSA|DSA|EC|SF)' | head -10
+          echo "::notice::签名产物校验通过：$APK"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            TAG="v0.0.${{ github.run_number }}"
+          # TAG 由 Resolve tag & inject APP_VERSION 写入 GITHUB_ENV；此处保留兜底，防止单步重跑时缺失
+          if [ -z "${TAG:-}" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              TAG="${{ github.ref_name }}"
+            else
+              TAG="v0.0.${{ github.run_number }}"
+            fi
           fi
           gh release create "$TAG" release/math-adventure.apk \
             --title "算术大冒险 $TAG" \
-            --notes "自动构建：Web 资源同步 + Capacitor 6 / Android SDK 34 / JDK 17 编译的 debug APK（可直接安装自测）。"
+            --notes "自动构建：Web 资源同步 + Capacitor 6 / Android SDK 34 / JDK 17 编译的正式签名 release APK（zipalign 对齐 + apksigner v1/v2 签名，可直接安装）。版本 $TAG，应用首页底部显示同一版本号。"

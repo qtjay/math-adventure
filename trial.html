@@ -396,6 +396,13 @@ body.focus .redeem-banner{animation:none}
 var VIEWS_home,VIEWS_setup,VIEWS_practice,VIEWS_result,VIEWS_mistakes,VIEWS_stats,VIEWS_rewards,VIEWS_world,VIEWS_parent,VIEWS_bag;
 
 /* ---------- 常量配置 ---------- */
+/* 应用版本号占位符：CI 构建时由 .github/workflows/release-apk.yml 用 release tag 注入。
+   本地 index.html / trial.html / map-preview.html 保持占位符，由 appVersionLabel() 兜底显示「本地预览」。 */
+var APP_VERSION = "__APP_VERSION__";
+function appVersionLabel(){
+  var v=(typeof APP_VERSION==="string")?APP_VERSION:"";
+  return (!v||v.indexOf("__")===0)?"本地预览":v;
+}
 var KEY = "math_adventure_trial_v1";
 var OPS = [
   {id:"+",name:"加法",icon:"➕",color:"--green"},
@@ -2444,6 +2451,9 @@ VIEWS_home=function(){
     +stat(tAcc+"%","正确率","--blue")+stat(tStars,"今日星星","--purple")+"</div>";
   h+='<div class="tiny muted">今日目标完成度：已完成 '+Math.min(tAns,goal)+'/'+goal+' 题'+(p.dailyGoalReached?" · ✅ 已达标":"")+'</div>';
   h+='</div>';
+  /* 首页最底部：低调版本号（CI 注入 release tag；本地/试用/预览页显示「本地预览」） */
+  h+='<div class="tiny muted center" style="margin-top:14px;padding-bottom:6px;color:var(--ink-3)">'
+    +'算术大冒险 '+esc(appVersionLabel())+' · 所有数据仅保存在本机</div>';
   return h;
 };
 
