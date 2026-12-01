@@ -407,6 +407,9 @@ var VIEWS_home,VIEWS_setup,VIEWS_practice,VIEWS_result,VIEWS_mistakes,VIEWS_stat
 /* 应用版本号占位符：CI 构建时由 .github/workflows/release-apk.yml 用 release tag 注入。
    本地 index.html / trial.html / map-preview.html 保持占位符，由 appVersionLabel() 兜底显示「本地预览」。 */
 var APP_VERSION = "__APP_VERSION__";
+/* 第28期：家长后台「检查更新」跳转地址。应用内不发起任何网络请求，
+   只在家长点击后把该地址交给系统浏览器（由浏览器进程自行联网）。以后换仓库只改这一处。 */
+var UPDATE_URL = "https://github.com/qtjay/math-adventure/releases/latest";
 function appVersionLabel(){
   var v=(typeof APP_VERSION==="string")?APP_VERSION:"";
   return (!v||v.indexOf("__")===0)?"本地预览":v;
@@ -2251,6 +2254,10 @@ function renderNav(){
   document.querySelectorAll("[data-nav]").forEach(function(b){b.onclick=function(){go(b.getAttribute("data-nav"))}});
 }
 function go(page,fromHistory){
+  /* 第28期：离开出题设置页就清掉方案编辑态，避免下次进入残留。
+     rerenderSetupPage() 在独立路由下走 go("setup")，这里特意保留编辑态（跨重绘存活）；
+     家长后台 quiz tab 走 showParentPanel()，不经过 go()，编辑态同样保留。 */
+  if(editingPlanId&&page!=="setup"){editingPlanId=null;planEditSnapshot=null}
   if(!fromHistory)pushNav(page);
   /* 每日实物奖品兜底：任何页面渲染前补发一次（含启动、跨天首次打开、数据被直接改动） */
   checkDailyPrizeGrants();
@@ -2534,16 +2541,24 @@ VIEWS_setup=function(opts){
   var hideDailyGoal=!!(opts&&opts.hideDailyGoal);
   var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   var n=c.termCount===3?3:2;
+  /* 第28期：编辑态只在渲染时从模块级变量读取，天然跨 rerenderSetupPage() 整页重绘存活。 */
+  var ep=editingPlan(),isEditing=!!ep;
   var h="";
   h+='<div class="sec-title">🎯 出题设置 <span class="st-sub">设定题目范围与规则</span></div>';
   h+='<input type="hidden" id="cTermCount" value="'+n+'">';
   /* ===== 第17期：家长设置拆成两张独立卡片（每日目标 / 保存出题方案），视觉上明确分组 ===== */
   if(!hideDailyGoal)h+=dailyGoalCardHtml();
-  h+='<div class="card"><div class="label">💾 保存出题方案</div>'
-    +'<div class="row" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16"><button class="btn sm blue" data-act="savePlan">保存方案</button></div>'
+  h+='<div class="card"><div class="label">'+(isEditing?('✎ 编辑方案：'+esc(ep.name)):'💾 保存出题方案')+'</div>'
+    +(isEditing?'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">已把该方案的条件载入下方设置，修改后点「更新方案」覆盖保存（可改名）；点「取消编辑」放弃本次修改。</div>':'')
+    +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"><button class="btn sm blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
+    +(isEditing?'<button class="btn sm ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
+    +'</div>'
     +'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
     +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">'
-    +'<label class="tiny muted" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="planDefault" style="width:auto"> ⭐ 同时设为默认方案</label>'
+    /* 编辑态隐藏「同时设为默认」复选框：更新只覆盖该方案，defaultPlanId 保持不变，避免语义混淆 */
+    +(isEditing
+      ?'<div class="tiny muted" style="margin:8px 0">'+(S.defaultPlanId===ep.id?'⭐ 该方案是当前默认方案，更新后首页「开始练习」直接套用新条件':'更新只覆盖这个方案，不改变默认方案设置')+'</div>'
+      :'<label class="tiny muted" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="planDefault" style="width:auto"> ⭐ 同时设为默认方案</label>')
     +'<div class="tiny muted" data-default-tip style="margin-bottom:8px">'+defaultPlanTipHtml()+'</div>'
     +'<div id="planList">'+planListHtml()+"</div></div>";
   h+='<div class="cols"><div>';
@@ -2626,6 +2641,38 @@ function bindPrefSwitches(){
     };
   });
 }
+/* ---------- 第28期：已保存方案「编辑」态 ----------
+   editingPlanId / planEditSnapshot 是模块级变量，不放在 DOM 里：
+   载入方案、切换运算数个数都会调用 rerenderSetupPage() 整页重绘
+   （独立路由走 go("setup")，家长后台走 showParentPanel() 带滚动保持重绘），
+   模块级变量天然跨重绘存活。
+   VIEWS_setup() 每次渲染都从这里读取并决定表单标题 / 按钮 / data-act。
+   planEditSnapshot 是「进入编辑前」S.lastCondition 的深拷贝，取消编辑时恢复。 */
+var editingPlanId=null;
+var planEditSnapshot=null;
+function editingPlan(){
+  if(!editingPlanId||!S||!Array.isArray(S.plans))return null;
+  for(var i=0;i<S.plans.length;i++){if(S.plans[i]&&S.plans[i].id===editingPlanId)return S.plans[i]}
+  return null;
+}
+/* 深拷贝 cond：ops / ranges / opSlots 全部生成新数组，避免 normalizeCond() 原地补字段时
+   改动到 S.plans 里已保存的原始 cond 对象（浅拷贝会让 ranges 仍指向同一数组）。 */
+function cloneCond(c){
+  var src=c||{},copy={};
+  Object.keys(src).forEach(function(k){
+    if(k!=="ops"&&k!=="ranges"&&k!=="opSlots")copy[k]=src[k];
+  });
+  copy.ops=Array.isArray(src.ops)?src.ops.slice():null;
+  copy.ranges=Array.isArray(src.ranges)?src.ranges.map(function(r){return {min:r&&r.min,max:r&&r.max}}):null;
+  copy.opSlots=Array.isArray(src.opSlots)?src.opSlots.map(function(x){return (Array.isArray(x)?x:[]).slice()}):null;
+  return normalizeCond(copy);
+}
+/* 退出编辑态；返回「之前确实处于编辑态」，调用方据此决定是否整页重绘表单恢复普通态。 */
+function clearPlanEdit(){
+  if(!editingPlanId)return false;
+  editingPlanId=null;planEditSnapshot=null;
+  return true;
+}
 /* 第15期：默认出题方案。首页「开始练习」直接套用；设置页仍按当前界面设置出题 */
 function defaultPlan(){
   if(!S||!S.defaultPlanId||!Array.isArray(S.plans))return null;
@@ -2656,23 +2703,49 @@ function rerenderSetupPage(){
 function bindPlanList(){
   document.querySelectorAll("[data-use]").forEach(function(b){b.onclick=function(){
     var p=S.plans.filter(function(x){return x.id===b.getAttribute("data-use")})[0];
-    if(p){S.lastCondition=Object.assign({},p.cond);save();rerenderSetupPage();toast("已载入方案「"+p.name+"」")}
+    if(p){
+      clearPlanEdit();   /* 第28期：使用（载入）方案即退出编辑态，避免「更新方案」误覆盖 */
+      S.lastCondition=cloneCond(p.cond);save();rerenderSetupPage();toast("已载入方案「"+p.name+"」")
+    }
   }});
   document.querySelectorAll("[data-default]").forEach(function(b){b.onclick=function(){
     var id=b.getAttribute("data-default");
-    if(S.defaultPlanId===id){S.defaultPlanId=null;toast("已取消默认方案")}
+    var p=S.plans.filter(function(x){return x.id===id})[0];
+    var cancelling=S.defaultPlanId===id;
+    if(!cancelling&&!p)return;
+    var wasEditing=clearPlanEdit();  /* 第28期：设为默认 / 取消默认也退出编辑态 */
+    if(cancelling){S.defaultPlanId=null;toast("已取消默认方案")}
     else{
-      var p=S.plans.filter(function(x){return x.id===id})[0];if(!p)return;
-      S.defaultPlanId=id;S.lastCondition=Object.assign({},p.cond);
+      S.defaultPlanId=id;S.lastCondition=cloneCond(p.cond);
       toast("⭐ 已设为默认方案「"+p.name+"」，首页「开始练习」将直接套用");
     }
-    save();refreshPlanUI();
+    save();
+    /* 只有真的退出过编辑态才需要整页重绘（把表单标题 / 按钮恢复成「保存方案」）；
+       非编辑态仍保持原来的局部 refreshPlanUI()，行为不变。 */
+    if(wasEditing)rerenderSetupPage();else refreshPlanUI();
   }});
   document.querySelectorAll("[data-del]").forEach(function(b){b.onclick=function(){
     var id=b.getAttribute("data-del");
+    var wasEditing=clearPlanEdit();  /* 第28期：删除方案（含正在编辑的方案）退出编辑态 */
     S.plans=S.plans.filter(function(x){return x.id!==id});
     if(S.defaultPlanId===id)S.defaultPlanId=null;
-    save();refreshPlanUI();toast("方案已删除");
+    save();
+    if(wasEditing)rerenderSetupPage();else refreshPlanUI();
+    toast("方案已删除");
+  }});
+  /* 第28期：✎ 编辑 —— 把该方案 cond 载入当前设置界面并进入编辑态。
+     走与「使用」相同的 S.lastCondition + rerenderSetupPage() 路径，
+     由 VIEWS_setup() / BIND.setup() 重绘时统一从 S.lastCondition 还原全部出题控件。 */
+  document.querySelectorAll("[data-edit]").forEach(function(b){b.onclick=function(){
+    var id=b.getAttribute("data-edit");
+    var p=S.plans.filter(function(x){return x.id===id})[0];
+    if(!p){toast("方案不存在，请刷新后再试");return}
+    /* 已在编辑态时再点另一个方案的编辑，不重置快照，保证「取消编辑」总能回到最初的条件 */
+    if(!editingPlanId)planEditSnapshot=S.lastCondition?cloneCond(S.lastCondition):null;
+    S.lastCondition=cloneCond(p.cond);
+    editingPlanId=id;
+    save();rerenderSetupPage();
+    toast("✎ 正在编辑方案「"+esc(p.name)+"」，改完点「更新方案」");
   }});
 }
 function planListHtml(){
@@ -2680,10 +2753,16 @@ function planListHtml(){
   return S.plans.map(function(p){
     var pc=normalizeCond(p.cond);
     var isDef=S.defaultPlanId===p.id;
-    return '<div class="item"><div class="ic-box" style="background:var(--brand-l)">'+(isDef?"⭐":"📐")+'</div><div class="grow"><div class="t1">'+esc(p.name)+(isDef?' <span class="hint">默认</span>':'')+'</div><div class="t2">'+pc.count+"题 · "+(pc.termCount===3?"三数":"两数")+" · "+pc.ops.join(" ")+(pc.focusNum?" · 专项 "+pc.focusNum+"（含结果）":"")+(pc.ansMin||pc.ansMax?" · 答案 "+(pc.ansMin||0)+"~"+(pc.ansMax||"不限"):"")+" · "+pc.min+"~"+pc.max+"</div></div>"
+    var isEditing=editingPlanId===p.id;   /* 第28期：正在编辑的方案给一个「编辑中」标记 */
+    /* 第28期：四个操作按钮放进可换行的内层 row（width:100% 强制另起一行），
+       窄屏下自动折行、右对齐，复用现有 .btn.sm.ghost / .item 样式，不新增 CSS 规则。 */
+    return '<div class="item" style="flex-wrap:wrap"><div class="ic-box" style="background:var(--brand-l)">'+(isDef?"⭐":"📐")+'</div><div class="grow"><div class="t1">'+esc(p.name)+(isDef?' <span class="hint">默认</span>':'')+(isEditing?' <span class="hint">编辑中</span>':'')+'</div><div class="t2">'+pc.count+"题 · "+(pc.termCount===3?"三数":"两数")+" · "+pc.ops.join(" ")+(pc.focusNum?" · 专项 "+pc.focusNum+"（含结果）":"")+(pc.ansMin||pc.ansMax?" · 答案 "+(pc.ansMin||0)+"~"+(pc.ansMax||"不限"):"")+" · "+pc.min+"~"+pc.max+"</div></div>"
+      +'<div class="row wrap" style="width:100%;gap:6px;justify-content:flex-end">'
       +'<button class="btn sm ghost" data-use="'+p.id+'">使用</button>'
+      +'<button class="btn sm ghost" data-edit="'+p.id+'">✎ 编辑</button>'
       +'<button class="btn sm ghost" data-default="'+p.id+'">'+(isDef?"取消默认":"设为默认")+'</button>'
-      +'<button class="btn sm ghost" data-del="'+p.id+'">✕</button></div>';
+      +'<button class="btn sm ghost" data-del="'+p.id+'">✕</button>'
+      +'</div></div>';
   }).join("");
 }
 function condFromGrade(g,count){
@@ -3687,6 +3766,39 @@ function parentAccountCard(){
     +'修改后请记住新密码；所有学习数据同样只存在本机。</div>'
     +'<button class="btn ghost block" data-act="changePin">修改家长密码</button></div>';
 }
+/* 第28期：家长后台「🔄 关于与更新」卡（放在 account tab，与「账号安全」并列）。
+   只显示当前版本（本地为「本地预览」）与不联网说明，不做版本比对、不自动检查。 */
+function parentAboutCard(){
+  return '<div class="card"><div class="sec-title">🔄 关于与更新 <span class="st-sub">当前 '+esc(appVersionLabel())+'</span></div>'
+    +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">'
+    +'点击「检查更新」会用<b>系统浏览器</b>打开 GitHub Releases 页面，由家长自行对比版本并下载最新 APK。<br>'
+    +'应用本身<b>不联网、不上传</b>：不会自动检查更新，也不会在应用内访问任何网络接口；所有学习数据仍只保存在本机。</div>'
+    +'<button class="btn ghost block" data-act="checkUpdate">🔄 检查更新</button></div>';
+}
+/* 第28期：检查更新 —— 仅把 UPDATE_URL 交给系统浏览器，应用内零网络请求。
+   Capacitor WebView 的 "_system" target 由 WebView 转交系统浏览器（浏览器进程自己联网），
+   Web 端用 "_blank" + noopener；不使用任何网络请求 API，不读取任何版本接口，
+   也不在启动时执行，只有家长点按钮才会走到这里。 */
+function checkUpdate(){
+  var url=UPDATE_URL,win=null,err=null;
+  try{
+    win=IS_NATIVE?window.open(url,"_system"):window.open(url,"_blank","noopener");
+  }catch(e){err=e}
+  /* 原生端以 "_system" 方式调用通常返回 null（WebView 不创建子窗口，系统浏览器已接管），
+     属于成功路径，不能当成「被拦截」；Web 端返回 null 或抛异常才给「手动访问」兜底。 */
+  var failed=!!err||(!IS_NATIVE&&!win);
+  if(failed){
+    modal('<div class="mi">🔄</div><h3>请手动检查更新</h3>'
+      +'<p class="tiny muted" style="line-height:1.8">没能自动打开系统浏览器，可复制下面的地址到浏览器访问：</p>'
+      +'<div class="tiny" style="word-break:break-all;background:var(--bg);padding:10px;border-radius:10px;user-select:all">'+esc(url)+'</div>'
+      +'<p class="tiny muted" style="margin-top:10px;line-height:1.8">应用本身不联网；由浏览器打开页面后自行对比版本并下载 APK。</p>'
+      +'<button class="btn primary block" data-act="closeModal">知道了</button>');
+    var host=$("#modalHost");
+    if(host)host.querySelectorAll('[data-act="closeModal"]').forEach(function(b){b.onclick=function(){closeModal()}});
+  }else{
+    toast("🔄 已用系统浏览器打开更新页面");
+  }
+}
 /* 按 parentTab 返回当前分类的 HTML；内容全部来自重组前的 9 块卡片，
    出题设置通过参数化复用 VIEWS_setup()，没有复制第二份出题代码。
    实物/虚拟归类：reward = 实物类（每日目标 / 每日奖品说明 / 每日实物奖品 / 累计星制实物奖品），
@@ -3707,7 +3819,7 @@ function parentBody(){
   if(parentTab==="prize")return parentShopPriceCard();
   if(parentTab==="review")return parentReviewCard();
   if(parentTab==="display")return parentDisplayCard();
-  if(parentTab==="account")return parentAccountCard();
+  if(parentTab==="account")return parentAccountCard()+parentAboutCard();
   /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「🎁 实物奖品」tab） */
   return VIEWS_setup({hideDailyGoal:true});
 }
@@ -3772,6 +3884,9 @@ function bindParentTabs(){
   document.querySelectorAll("[data-pt]").forEach(function(b){
     b.onclick=function(){
       parentTab=b.getAttribute("data-pt");
+      /* 第28期：从「📝 出题」切到别的 tab 视为离开出题设置，清空编辑态；
+         切回 quiz 时若编辑态仍在则继续显示编辑表单。 */
+      if(parentTab!=="quiz"&&editingPlanId){editingPlanId=null;planEditSnapshot=null}
       document.querySelectorAll("[data-pt]").forEach(function(x){x.classList.remove("on")});
       b.classList.add("on");
       var body=$("#pBody");
@@ -3835,13 +3950,19 @@ function bindChangePin(){
   var cpBtn=document.querySelector('[data-act="changePin"]');
   if(cpBtn)cpBtn.onclick=function(){changePin()};
 }
+/* 第28期：BIND.parent 不调用 bindCommon()（会覆盖自定义 onclick），
+   所以「检查更新」按钮必须在 bindParentBody() 的 account 分支显式绑定。 */
+function bindCheckUpdate(){
+  var cuBtn=document.querySelector('[data-act="checkUpdate"]');
+  if(cuBtn)cuBtn.onclick=function(){SFX.click();checkUpdate()};
+}
 function bindParentBody(){
   if(parentTab==="quiz"){BIND.setup();return}
   if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm();bindPrizeForm()}
   else if(parentTab==="prize"){bindShopPriceForm()}
   else if(parentTab==="review"){bindRedeemReview()}
   else if(parentTab==="display"){bindPrefSwitches()}
-  else if(parentTab==="account"){bindChangePin()}
+  else if(parentTab==="account"){bindChangePin();bindCheckUpdate()}
   /* stats 为纯展示（趋势图 / 分运算 / 薄弱知识点 / 最近练习 / 学习概览），无交互控件 */
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
@@ -3943,11 +4064,15 @@ function handleAct(act,btn){
   switch(act){
     case "quickstart":
       rollDate();
+      /* 第28期：开始练习会绕过 go() 直接进入 practice，手动清掉编辑态 */
+      if(editingPlanId){editingPlanId=null;planEditSnapshot=null}
       startSession(defaultCond(),"normal");break;   /* 第15期：有默认方案就直接套用 */
     case "start":
       var c2=readCond();
       var slotsOk=c2.opSlots.slice(0,c2.termCount-1).every(function(x){return x&&x.length});
       if(!c2.ops.length||!slotsOk){toast("请先选择至少一种运算");return}
+      /* 第28期：开始练习会绕过 go() 直接进入 practice，手动清掉编辑态 */
+      if(editingPlanId){editingPlanId=null;planEditSnapshot=null}
       startSession(c2,"normal");break;
     case "saveGoal":
       var gEl=$("#dailyGoalInput");
@@ -3967,6 +4092,36 @@ function handleAct(act,btn){
       save();refreshPlanUI();
       toast(asDefault?"✅ 已保存并设为默认方案「"+esc(name)+"」":"✅ 方案「"+esc(name)+"」已保存");
       break;
+    /* ---------- 第28期：方案编辑（覆盖保存 / 取消） ---------- */
+    case "updatePlan":
+      var upPlan=editingPlan();
+      if(!upPlan){
+        toast("编辑状态已失效，请重新点「✎ 编辑」");
+        editingPlanId=null;planEditSnapshot=null;rerenderSetupPage();return;
+      }
+      var upName=$("#planName").value.trim();
+      if(!upName){toast("方案名称不能为空");return}
+      var upCond=readCond();
+      var upDup=S.plans.some(function(x){return x.id!==upPlan.id&&x.name===upName});
+      /* 按 id 覆盖：保持原 id / createdAt，只换 name 与 cond，并记 updatedAt */
+      upPlan.name=upName;upPlan.cond=upCond;upPlan.updatedAt=Date.now();
+      /* 该方案若是默认方案，首页「开始练习」用的 lastCondition 必须同步更新 */
+      if(S.defaultPlanId===upPlan.id)S.lastCondition=cloneCond(upCond);
+      save();
+      editingPlanId=null;planEditSnapshot=null;
+      /* 整页重绘：既刷新 #planList（等价于 refreshPlanUI()），也把表单恢复成普通「保存方案」态 */
+      rerenderSetupPage();
+      toast("方案「"+esc(upName)+"」已更新 ✅"+(upDup?"（已有同名方案）":""));
+      break;
+    case "cancelPlanEdit":
+      /* 语义：取消编辑 = 放弃本次载入与修改，恢复到「进入编辑前」的 S.lastCondition 快照，
+         方案本身不动；既不清空用户原有条件，也不把被编辑方案的 cond 留在当前设置里。 */
+      S.lastCondition=planEditSnapshot;
+      editingPlanId=null;planEditSnapshot=null;
+      save();rerenderSetupPage();toast("已取消编辑，方案未改动");
+      break;
+    /* 兜底：万一将来家长后台改走 bindCommon()，data-act="checkUpdate" 也能正确工作 */
+    case "checkUpdate":checkUpdate();break;
     case "submit":submitAnswer();break;
     case "quit":
       modal('<div class="mi">🚪</div><h3>要退出练习吗？</h3><p>本轮进度不会保存，已获得的积分和错题记录会保留。</p>'
