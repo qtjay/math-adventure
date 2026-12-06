@@ -61,14 +61,6 @@ jobs:
           python scripts/trim_audio_silence.py
           python scripts/trim_audio_silence.py --verify
 
-      # JS 侧把答案语音在内存中拼成单个 WAV 播放，需 PCM 格式并裁掉所有静音帧，
-      # 避免逐段 new Audio() 的解码/焦点开销造成卡顿。mp3 保留作兜底。
-      - name: Build WAV assets
-        run: |
-          set -euo pipefail
-          python scripts/build_wav_assets.py
-          python scripts/build_wav_assets.py --verify
-
       - name: Verify & list
         run: |
           set -euo pipefail

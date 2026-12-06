@@ -1050,206 +1050,36 @@ var VOICES={
 };
 
 /* ---------- 预生成高质量神经语音映射（edge-tts 生成，见 scripts/gen_audio.py） ----------
-   audio/<scene>_<idx>.wav 由微软 Azure 神经声音合成，质量远超浏览器自带 TTS；
-   同名 mp3 保留作兜底。speak() 播放 wav，失败时回退 mp3，仍失败则静默。 */
+   audio/<scene>_<idx>.mp3 由微软 Azure 神经声音合成，质量远超浏览器自带 TTS。
+   speak() 只播放这些 mp3；失败时静默（已移除机械式系统 TTS）。 */
 var AUDIO_MAP={
-  correct:["correct_1.wav","correct_2.wav","correct_3.wav","correct_4.wav"],
-  combo:["combo_1.wav","combo_2.wav","combo_3.wav"],
-  perfect:["perfect_1.wav","perfect_2.wav","perfect_3.wav"],
-  levelup:["levelup_1.wav","levelup_2.wav"],
-  achieve:["achieve_1.wav","achieve_2.wav"],
-  lucky:["lucky_1.wav","lucky_2.wav"],
-  wrong:["wrong_1.wav","wrong_2.wav","wrong_3.wav"],
-  end:["end_1.wav","end_2.wav"],
-  travel_arrive:["travel_arrive_1.wav","travel_arrive_2.wav","travel_arrive_3.wav"]
+  correct:["correct_1.mp3","correct_2.mp3","correct_3.mp3","correct_4.mp3"],
+  combo:["combo_1.mp3","combo_2.mp3","combo_3.mp3"],
+  perfect:["perfect_1.mp3","perfect_2.mp3","perfect_3.mp3"],
+  levelup:["levelup_1.mp3","levelup_2.mp3"],
+  achieve:["achieve_1.mp3","achieve_2.mp3"],
+  lucky:["lucky_1.mp3","lucky_2.mp3"],
+  wrong:["wrong_1.mp3","wrong_2.mp3","wrong_3.mp3"],
+  end:["end_1.mp3","end_2.mp3"],
+  travel_arrive:["travel_arrive_1.mp3","travel_arrive_2.mp3","travel_arrive_3.mp3"]
 };
 /* 说明：只保留实际被调用的场景。signin（签到功能已删）、travel_next/travel_done（无调用点）、
-   city（世界城市无专属 wav，speak("city") 统一回退 travel_arrive）均已移除。 */
+   city（世界城市无专属 mp3，speak("city") 统一回退 travel_arrive）均已移除。 */
 
 /* ---------- 数字语音拼接素材（edge-tts 生成，见 scripts/gen_number_audio.py） ----------
    与 AUDIO_MAP 分开维护：AUDIO_MAP 是整句场景语音，这里是可拼接的音节/提示句。
-   全部为打包进 APK 的本地 wav，应用内只 fetch 同源资源、不发起外部网络请求。
-   num_*.wav 用 zh-CN-XiaoxiaoNeural；say_correct_is_1.wav 用 zh-CN-XiaoyiNeural（答错安抚），
+   全部为打包进 APK 的本地 mp3，应用内不发起任何网络请求。
+   num_*.mp3 用 zh-CN-XiaoxiaoNeural；say_correct_is_1.mp3 用 zh-CN-XiaoyiNeural（答错安抚），
    say_half_1 / say_ten_1 用 zh-CN-XiaoxiaoNeural；统一 rate=+15%、pitch=+10Hz。 */
 var NUMBER_VOICE={
-  digits:["num_0.wav","num_1.wav","num_2.wav","num_3.wav","num_4.wav",
-          "num_5.wav","num_6.wav","num_7.wav","num_8.wav","num_9.wav"],
-  ten:"num_10.wav",hundred:"num_100.wav",thousand:"num_1000.wav",
-  yu:"num_yu.wav",correctIs:"say_correct_is_1.wav",
-  half:"say_half_1.wav",tenLeft:"say_ten_1.wav"
+  digits:["num_0.mp3","num_1.mp3","num_2.mp3","num_3.mp3","num_4.mp3",
+          "num_5.mp3","num_6.mp3","num_7.mp3","num_8.mp3","num_9.mp3"],
+  ten:"num_10.mp3",hundred:"num_100.mp3",thousand:"num_1000.mp3",
+  yu:"num_yu.mp3",correctIs:"say_correct_is_1.mp3",
+  half:"say_half_1.mp3",tenLeft:"say_ten_1.mp3"
 };
 
-/* ---------- WAV 内存拼接（消除逐段 Audio 的解码/音频焦点开销） ----------
-   旧实现 speakSequence 每段都 new Audio() 串行播放，真机实测 8 段「正确答案是 XXX」
-   的段间隔达 600~730ms，而每段音节本身只有 0.34~0.44s，听感明显卡顿。
-   现在改为：fetch 各 wav 的 PCM → 在内存中用 overlap-add crossfade 淡出淡入
-   拼成一段 → 生成单个 WAV Blob → 只 new Audio() 播一次。
-   wav 由 scripts/build_wav_assets.py 统一生成：PCM s16le / 24000Hz / mono / 16bit，
-   且 17 个拼接素材已裁掉所有静音帧。mp3 全部保留，fetch/Blob 不可用时静默兜底。 */
-var WAV_RATE=24000,WAV_FADE_MS=8,WAV_PREFETCH=1;
-var _wavBuf=Object.create(null),_wavPending=Object.create(null);
-var _joinedAudio=null,_joinedUrl=null,_joinedToken=0;
-function loadWavPcm(name){
-  if(_wavBuf[name])return Promise.resolve(_wavBuf[name]);
-  if(_wavPending[name])return _wavPending[name];
-  var p=fetch("audio/"+name).then(function(r){
-    if(!r||!r.ok)throw new Error("HTTP "+((r&&r.status)||0));
-    return r.arrayBuffer();
-  }).then(function(buf){
-    var dv=new DataView(buf),pos=0;
-    function tag(){var s="";for(var i=0;i<4;i++)s+=String.fromCharCode(dv.getUint8(pos+i));pos+=4;return s}
-    if(tag()!=="RIFF")throw new Error("bad RIFF");
-    pos+=4;                              // 跳过 RIFF 的 4 字节 size
-    if(tag()!=="WAVE")throw new Error("bad WAVE");
-    // 定位 fmt 与 data chunk，不假设固定 44 字节头
-    var fmt=null,data=null;
-    while(pos+8<=dv.byteLength){
-      var id=tag(),len=dv.getUint32(pos,true);pos+=4;
-      var body=pos;
-      if(id==="fmt "){
-        fmt={format:dv.getUint16(body,true),ch:dv.getUint16(body+2,true),
-             rate:dv.getUint32(body+4,true),bits:dv.getUint16(body+14,true)};
-      }else if(id==="data"){data={off:body,len:len}}
-      pos=body+len+(len%2);            // chunk 按偶数字节对齐
-      if(fmt&&data)break;
-    }
-    if(!fmt||!data)throw new Error("missing fmt/data");
-    if(fmt.format!==1||fmt.ch!==1||fmt.rate!==WAV_RATE||fmt.bits!==16)
-      throw new Error("unsupported wav format");
-    var n=Math.floor(data.len/2),out=new Int16Array(n);
-    for(var i=0;i<n;i++)out[i]=dv.getInt16(data.off+i*2,true);
-    _wavBuf[name]=out;
-    return out;
-  }).then(function(v){delete _wavPending[name];return v},
-          function(e){delete _wavPending[name];throw e});
-  _wavPending[name]=p;
-  return p;
-}
-/* overlap-add crossfade：相邻段重叠 K 帧，前段尾渐弱(1→0)、后段头渐强(0→1)，
-   用 Float32Array 累加避免 int16 溢出；首段不淡入、末段不淡出，整体音量不被削。 */
-function joinWavPcm(parts){
-  if(!parts||!parts.length)return new Int16Array(0);
-  if(parts.length===1)return new Int16Array(parts[0]);
-  var K=Math.round(WAV_RATE*WAV_FADE_MS/1000),i,j;
-  for(i=0;i<parts.length;i++)K=Math.min(K,Math.floor(parts[i].length/4));
-  K=Math.max(1,K);
-  var total=0;
-  for(i=0;i<parts.length;i++)total+=parts[i].length;
-  total-=K*(parts.length-1);
-  if(total<=0)return new Int16Array(parts[0]);
-  var acc=new Float32Array(total),cursor=0;
-  for(i=0;i<parts.length;i++){
-    var p=parts[i];
-    // 第 i 段的写入起点：首段为 0，之后每段回退 K 帧与前一段尾部重叠
-    var base=(i===0)?0:(cursor-K);
-    for(j=0;j<p.length;j++){
-      var idx=base+j;
-      if(idx>=total)break;
-      var g=1;
-      if(i>0&&j<K)g=j/K;              // 段首渐强 0→1
-      if(i<parts.length-1&&j>=p.length-K)g=Math.min(g,(p.length-j)/K); // 段尾渐弱 1→0
-      acc[idx]+=p[j]*g;
-    }
-    cursor=(i===0)?p.length:(base+p.length);
-  }
-  var out=new Int16Array(total);
-  for(i=0;i<total;i++){
-    var v=Math.round(acc[i]);
-    out[i]=v>32767?32767:(v<-32768?-32768:v);
-  }
-  return out;
-}
-function makeWavBlob(pcm){
-  var n=pcm.length,bytes=n*2,buf=new ArrayBuffer(44+bytes),dv=new DataView(buf);
-  function str(off,s){for(var i=0;i<s.length;i++)dv.setUint8(off+i,s.charCodeAt(i))}
-  str(0,"RIFF");dv.setUint32(4,36+bytes,true);str(8,"WAVE");
-  str(12,"fmt ");dv.setUint32(16,16,true);dv.setUint16(20,1,true);
-  dv.setUint16(22,1,true);dv.setUint32(24,WAV_RATE,true);
-  dv.setUint32(28,WAV_RATE*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);
-  str(36,"data");dv.setUint32(40,bytes,true);
-  for(var i=0;i<n;i++)dv.setInt16(44+i*2,pcm[i],true);
-  return new Blob([buf],{type:"audio/wav"});
-}
-function stopJoinedWav(){
-  _joinedToken++;
-  releaseJoinedAudio();
-}
-/* 释放当前单文件 Audio 与 Blob URL；不改变 _joinedToken */
-function releaseJoinedAudio(){
-  if(_joinedAudio){
-    try{_joinedAudio.onended=null;_joinedAudio.onerror=null;_joinedAudio.pause();
-        _joinedAudio.src=""}catch(e){}
-    _joinedAudio=null;
-  }
-  if(_joinedUrl){
-    try{URL.revokeObjectURL(_joinedUrl)}catch(e){}
-    _joinedUrl=null;
-  }
-}
-/* 返回 true=已接管播放；false=环境不支持，调用方应回退 mp3 逐段播放。
-   onDone 保证恰好触发一次（失败时回退 speakSequence 由它触发）。 */
-function playJoinedWav(files,delay,onDone){
-  try{
-    if(!S.profile||!S.profile.voice)return false;
-    if(!files||!files.length)return false;
-    if(typeof fetch!=="function"||typeof Blob!=="function"||
-       typeof Audio!=="function"||typeof URL==="undefined"||
-       typeof URL.createObjectURL!=="function")return false;
-    var myToken=++_joinedToken,doneCalled=false;
-    var finishOnce=function(){
-      if(doneCalled)return;doneCalled=true;
-      if(typeof onDone==="function"){try{onDone()}catch(e){}}
-    };
-    stopJoinedWavSilently();
-    var fallbackDone=false;
-    function fallback(){
-      /* 被新请求/退出顶掉时不回退；且只回退一次，避免与已注册回调重复播放 */
-      if(fallbackDone||myToken!==_joinedToken)return;
-      fallbackDone=true;
-      try{stopJoinedWavSilently()}catch(e){}   /* 静默释放合成音频与 blobUrl */
-      speakSequence(files.map(function(f){return f.replace(/\.wav$/,".mp3")}),delay,finishOnce);
-    }
-    Promise.all(files.map(loadWavPcm)).then(function(parts){
-      if(myToken!==_joinedToken)return;      // 已被新请求/退出顶掉
-      var pcm=joinWavPcm(parts);
-      var url=URL.createObjectURL(makeWavBlob(pcm));
-      var a=new Audio(url);
-      _joinedAudio=a;_joinedUrl=url;
-      a.preload="auto";a.volume=1;
-      var settled=false;
-      a.onended=function(){if(settled)return;settled=true;finishOnce()};
-      a.onerror=function(){if(settled)return;settled=true;fallback()};
-      var start=function(){
-        /* 被新请求/退出顶掉：不启动播放、也不调 onDone（规格要求）；
-           退出练习由 SESSION 守卫挡住，切题由 12000ms 硬兜底兜住。 */
-        if(myToken!==_joinedToken)return;
-        try{
-          var pr=a.play();
-          /* play() 被拒/解码失败时 onended 永不触发：回退 mp3 逐段播放，
-             speakSequence 自带兜底推进，既不会哑也不会空等 12000ms 硬兜底。 */
-          if(pr&&typeof pr.catch==="function")pr.catch(function(){if(!settled){settled=true;fallback()}});
-        }catch(e){if(!settled){settled=true;fallback()}}
-      };
-      if(delay>0)setTimeout(start,delay);else start();
-    }).catch(function(){fallback()});
-    return true;
-  }catch(e){return false}
-}
-/* 播放新一段前释放上一段 Blob，避免内存泄漏；不改变 _joinedToken */
-function stopJoinedWavSilently(){releaseJoinedAudio()}
-function prefetchWavAssets(){
-  if(!WAV_PREFETCH)return;
-  try{
-    var names=NUMBER_VOICE.digits.concat([NUMBER_VOICE.ten,NUMBER_VOICE.hundred,
-      NUMBER_VOICE.thousand,NUMBER_VOICE.yu,NUMBER_VOICE.correctIs,
-      NUMBER_VOICE.half,NUMBER_VOICE.tenLeft]);
-    for(var i=0;i<names.length;i++){
-      loadWavPcm(names[i]).catch(function(){});
-    }
-  }catch(e){}
-}
-
-/* 纯函数：把 0~9999 的整数转成中文读法对应的音节 wav 文件名数组。
+/* 纯函数：把 0~9999 的整数转成中文读法对应的音节 mp3 文件名数组。
    规则：10 读「十」不读「一十」；11 读「十一」；中间缺位补「零」；末尾零不读。
    超出 [0,9999] 或非法值返回空数组（调用方据此跳过整句，不播半句）。 */
 function numberToSyllables(n){
@@ -1888,8 +1718,8 @@ function bindWorld(){
   worldApply();
 }
 
-/* ---------- 语音鼓励（只播放预生成神经语音 wav） ---------- */
-/* 机械式系统 TTS 已移除：只使用预生成的神经语音 wav（失败回退 mp3） */
+/* ---------- 语音鼓励（只播放预生成神经语音 mp3） ---------- */
+/* 机械式系统 TTS 已移除：只使用预生成的神经语音 mp3 */
 var _voiceAudio=null;
 function _voiceEl(){
   if(_voiceAudio)return _voiceAudio;
@@ -1900,13 +1730,13 @@ function _voiceEl(){
 function _warmVoice(){
   if(!S.profile.voice)return;
   ["correct_1","combo_1","wrong_1","perfect_1"].forEach(function(id){
-    try{var a=new Audio("audio/"+id+".wav");a.preload="auto"}catch(e){}
+    try{var a=new Audio("audio/"+id+".mp3");a.preload="auto"}catch(e){}
   });
 }
-/* speak：只播放预生成的高质量神经语音 wav（整句场景语音，单文件播放）。
+/* speak：只播放预生成的高质量神经语音 mp3。
    - 防叠加：任意两句语音间隔 >= 900ms，避免答对/连击/达标语音互相打断
    - 避免重复：随机选句时避开上一次播放的文件
-   - 静默兜底：wav 播放失败时回退同名 mp3，仍失败则静默（不再用机械式系统 TTS） */
+   - 静默兜底：mp3 加载/播放失败时不再回退机械式系统 TTS，直接静默 */
 var _lastVoiceFn="",_lastVoiceTs=0,_voiceGap=900;
 /* 拼接语音独立通道：不复用 _voiceEl() 单例，也不受 _voiceGap 900ms 限制。
    queue 里的任务串行执行；每个任务用 new Audio() 逐个 onended 推进。 */
@@ -1935,14 +1765,6 @@ function speak(scene,extra){
   var el=_voiceEl();
   if(!el)return;
   try{el.pause()}catch(e){}
-  /* wav 播放失败（素材缺失/解码失败）时回退同名 mp3，只回退一次避免死循环 */
-  el.onerror=function(){
-    /* el.src 在浏览器里是绝对 URL，可能带 query/hash，用带边界的匹配 */
-    if(/\.wav(?:$|\?|#)/i.test(el.src)){
-      el.onerror=null;el.src=el.src.replace(/\.wav(?=$|\?|#)/i,".mp3");
-      try{el.play()}catch(e){}
-    }
-  };
   el.src="audio/"+fn;
   try{el.currentTime=0}catch(e){}
   el.muted=false;el.volume=1;
@@ -1982,10 +1804,8 @@ function stopSequence(){
   st.running=false;st.lastEndTs=0;
   _seqFinish(cur);
   for(var i=0;i<q.length;i++)_seqFinish(q[i]);
-  /* 同时中止内存拼接出的单文件语音（退出练习时不能留下正在播的尾巴） */
-  try{stopJoinedWav()}catch(e){}
 }
-/* files: 本地文件名数组（相对 audio/，兜底路径用 mp3）；delay: 延迟起播毫秒；onDone: 队列结束回调 */
+/* files: 本地 mp3 文件名数组（相对 audio/）；delay: 延迟起播毫秒；onDone: 队列结束回调 */
 function speakSequence(files,delay,onDone){
   var task={files:[],delay:0,onDone:onDone,done:false};
   try{
@@ -2050,7 +1870,7 @@ function _seqPump(){
   };
   try{st.timer=setTimeout(kick,effDelay)}catch(e){kick()}
 }
-/* 「正确答案是 XXX」：等整句安抚语音播完再起播。首尾静音裁剪后 wrong_*.wav
+/* 「正确答案是 XXX」：等整句安抚语音播完再起播。首尾静音裁剪后 wrong_*.mp3
    整句最长 1.63s，留约 120ms 解码/播放启动余量，故等 1750ms 起播；
    允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 9999 整句跳过。 */
 var CORRECT_ANSWER_VOICE_DELAY=1750;
@@ -2103,11 +1923,7 @@ function speakCorrectAnswer(q,onDone){
     var files=answerVoiceFiles(q);
     if(!files||!files.length)return false;
     if(typeof Audio!=="function")return false;
-    /* 优先内存拼接成单个 WAV 一次播放（无段间解码/焦点开销）；
-       环境不支持时 playJoinedWav 内部会回退 mp3 逐段，onDone 仍只触发一次。 */
-    if(playJoinedWav(files,CORRECT_ANSWER_VOICE_DELAY,onDone))return true;
-    speakSequence(files.map(function(f){return f.replace(/\.wav$/,".mp3")}),
-                  CORRECT_ANSWER_VOICE_DELAY,onDone);
+    speakSequence(files,CORRECT_ANSWER_VOICE_DELAY,onDone);
     return true;
   }catch(e){return false}
 }
@@ -2149,7 +1965,7 @@ function scheduleWrongAdvance(q,advance){
    用模块级变量记录本轮状态，不改 SESSION / startSession 结构。
    done = s.index（切题后已 ++，即已完成题数）。 */
 var _hintSession=null,_hintHalf=false,_hintTen=false;
-/* 首尾静音裁剪后 correct_*.wav / wrong_*.wav 整句最长约 2.2s；但答对切题本身
+/* 首尾静音裁剪后 correct_*.mp3 / wrong_*.mp3 整句最长约 2.2s；但答对切题本身
    已有 650ms，故等 1900ms 后再起播进度提示，避免与答题句叠加。 */
 var PROGRESS_VOICE_DELAY=1900;
 function maybeProgressVoice(s){
@@ -2163,12 +1979,7 @@ function maybeProgressVoice(s){
     if(!_hintHalf&&total>=2&&done>=Math.ceil(total/2)){_hintHalf=true;extra.push(NUMBER_VOICE.half)}
     /* 还剩 10 道：总题数至少 10，且发生在做题过程中，不在开局播 */
     if(!_hintTen&&total>=10&&done>0&&(total-done)===10){_hintTen=true;extra.push(NUMBER_VOICE.tenLeft)}
-    if(extra.length){
-      if(!playJoinedWav(extra,PROGRESS_VOICE_DELAY)){
-        speakSequence(extra.map(function(f){return f.replace(/\.wav$/,".mp3")}),
-                      PROGRESS_VOICE_DELAY);
-      }
-    }
+    if(extra.length)speakSequence(extra,PROGRESS_VOICE_DELAY);
   }catch(e){}
 }
 
@@ -4676,9 +4487,6 @@ S.profile.travel = Object.assign(S.profile.travel||{}, {
 });
 save();
 applySkin();rollDate();updateHeader();go("world");_warmVoice();
-/* 空闲时预取 17 个 WAV 拼接素材到内存，答题时零 IO 等待；file:// 下静默失败 */
-if(typeof requestIdleCallback==="function"){requestIdleCallback(prefetchWavAssets)}
-else{setTimeout(prefetchWavAssets,800)}
 
 /* APK 内资源本身离线可用，无需 Service Worker；PWA / 网页版仍注册 */
 if(!IS_NATIVE&&"serviceWorker" in navigator&&location.protocol!=="file:"){
