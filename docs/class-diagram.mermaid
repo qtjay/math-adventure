@@ -36,10 +36,8 @@ classDiagram
         +Audio audio
         +number timer
         +number guard
-        +number gapTimer
     }
     class SequencePlayer {
-        +SEQ_GAP_MS : number
         +_seqState : SeqState
         +speakSequence(files, delay, onDone) void
         -_seqPump() void
@@ -73,8 +71,11 @@ classDiagram
     }
     class TrimVerifier {
         +EXPECTED_MP3_COUNT : int
-        +HEAD_PAD : float
         +TAIL_PAD : float
+        +HEAD_PAD : float
+        +SKIP_TAIL : float
+        +VERIFY_TAIL_MAX : float
+        +trim_one(exe, path) tuple
         +run_trim(exe) boolean
         +run_verify(exe, baseline) boolean
         +measure(exe, path) tuple
@@ -98,10 +99,10 @@ classDiagram
     WrongAdvanceScheduler ..> AnswerVoiceBuilder : speakCorrectAnswer 取 files
     WrongAdvanceScheduler ..> SequencePlayer : speakSequence(files,1750,onDone)
     SequencePlayer *-- SeqState : 持有单例状态
-    SequencePlayer ..> SeqState : gapTimer 承载 90ms 气口
     SequencePlayer ..> WrongAdvanceScheduler : finished 回吐 onDone
     SequencePlayer ..> Question : 不读题面, 仅播 files
     AudioGenJob ..> AudioManifest : merge_manifest 只覆盖 4 场景
     TrimVerifier ..> AudioManifest : 只读(不写 manifest)
+    TrimVerifier ..> SequencePlayer : TAIL_PAD 提供段间 90ms 素材气口
     AudioGenJob ..> NUMBER_VOICE : JOBS 命名与 JS 映射严格一致
     SyncWeb ..> AudioManifest : 复制 audio 全量到 apk/www/audio

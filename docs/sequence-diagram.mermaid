@@ -26,7 +26,7 @@ sequenceDiagram
     end
     alt 任一返回 [] → 整句静默降级
         AV-->>SC: []
-        SC-->>WA: played = false (同步回吐 onDone 由 syncDone 记下)
+        SC-->>WA: played = false (同步回吐由 syncDone 记下)
         WA->>WA: setTimeout(doAdvance, wrongHoldMs(q)) 位数兜底停留
         Note over RQ,WA: UI 绿色答案已独立显示，不受语音降级影响
     else 正常序列
@@ -35,18 +35,12 @@ sequenceDiagram
         SC-->>WA: played = true
         SQ->>SQ: _seqPump: effDelay=1750, setTimeout(kick, 1750)
         SQ->>SP: kick(): pause _voiceEl() 防叠加
-        loop 每个韵律单元 (共 N 段)
+        loop 每个韵律单元 (共 N 段, 播放链路一行未改)
             SQ->>AU: new Audio("audio/"+file), onended=advance, volume=1
             SQ->>SQ: guard = setTimeout(advance, 5000) 播放期兜底
             AU-->>SQ: onended (该段真实播完)
-            SQ->>SQ: advance(): 清 guard, st.audio=null, 解绑事件
-            alt 还有下一段 (idx < N)
-                SQ->>SQ: gapTimer = setTimeout(playNext, 90) ★90ms 气口
-                Note over SQ,AU: 气口期无 Audio 播放 → 无两路相加/无淡变<br/>叠加素材 TAIL_PAD 80ms + HEAD_PAD 20ms ≈190ms 低能量区
-                SQ->>AU: 90ms 后 playNext() 播下一段
-            else 最后一段
-                SQ->>SQ: playNext() → finished() (不加气口)
-            end
+            Note over SQ,AU: ★R1 气口来自素材自带 TAIL_PAD 80ms 尾部静音<br/>(onended 时已被真实播放) + HEAD_PAD 20ms<br/>→ 段间连续低能量区 ≈100~160ms ≥90ms<br/>播放器层不插任何 setTimeout / 淡变 / 波形相加
+            SQ->>AU: advance() 直接 playNext() 播下一段(纯串行, 无 overlap)
         end
         SQ->>SQ: finished(): running=false, lastEndTs=Date.now()
         SQ-->>WA: _seqFinish(task) → onDone() 整段真实播完
@@ -56,4 +50,4 @@ sequenceDiagram
     WA->>AD: doAdvance() → advance()
     AD->>AD: if(!SESSION || SESSION.finished || SESSION!==s) return
     AD->>RQ: renderQuestion() / finishSession() 切下一题
-    Note over SQ,AD: 退出练习时 stopSequence() 清理 gapTimer 并 token++<br/>回吐的 onDone 在 +1s 后被 SESSION 守卫挡住，不会误切新轮
+    Note over SQ,AD: 退出练习时 stopSequence() 清 timer/guard 并 token++<br/>回吐的 onDone 在 +1s 后被 SESSION 守卫挡住，不会误切新轮

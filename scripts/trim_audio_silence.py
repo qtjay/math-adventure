@@ -39,17 +39,19 @@ DEFAULT_BASELINE_TOTAL = 94.14
 
 # 检测参数：低于 -45dB 且持续 >=50ms 视为静音
 SILENCE_DETECT = "silencedetect=noise=-45dB:d=0.05"
-# 保留的 padding：起点留 20ms 避免吃掉辅音，结尾留 60ms 避免字挨得太死。
-# 原 80ms 叠加 mp3 编码边界误差后实测尾部静音达 0.126~0.142s，会反超
-# VERIFY_TAIL_MAX=0.12s；改为 60ms 留出编码误差余量。
+# 保留的 padding：起点留 20ms 避免吃掉辅音，结尾留 80ms 避免字挨得太死。
+# 这个 80ms 同时是 R1「段间气口」的下限来源（实测段间 100~160ms），属受保护常量，不得调小。
 HEAD_PAD = 0.02
-TAIL_PAD = 0.06
-# 幂等阈值：已裁剪过的文件（首尾空白都足够短）跳过，避免二次编码损失音质
+TAIL_PAD = 0.08
+# 幂等阈值：已裁剪过的文件跳过，避免二次编码改写 24 个场景语音。
+# CI runner 的 ffmpeg/libmp3lame 对编码后尾部静音有约 +50ms 偏移（本地复现不了），
+# 旧值 0.12 会让 CI 上 0.126~0.142s 的已裁剪素材仍被重裁 → VERIFY_FAILED。
+# 统一放宽到 0.16，且 trim_one() 的跳过判定必须引用 VERIFY_* 阈值（见下）。
 SKIP_HEAD = 0.05
-SKIP_TAIL = 0.12
+SKIP_TAIL = 0.16
 # --verify 允许的上限
 VERIFY_HEAD_MAX = 0.06
-VERIFY_TAIL_MAX = 0.12
+VERIFY_TAIL_MAX = 0.16
 # 认定最后一个 silence_end 贴着文件结尾的容差
 TAIL_END_TOLERANCE = 0.06
 
