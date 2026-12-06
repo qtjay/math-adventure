@@ -8,7 +8,11 @@
     "lucky": "zh-CN-XiaoxiaoNeural",
     "wrong": "zh-CN-XiaoyiNeural",
     "end": "zh-CN-XiaoxiaoNeural",
-    "travel_arrive": "zh-CN-XiaoxiaoNeural"
+    "travel_arrive": "zh-CN-XiaoxiaoNeural",
+    "num": "zh-CN-XiaoxiaoNeural",
+    "say_correct_is": "zh-CN-XiaoyiNeural",
+    "say_half": "zh-CN-XiaoxiaoNeural",
+    "say_ten": "zh-CN-XiaoxiaoNeural"
   },
   "lines": {
     "correct": [
@@ -52,6 +56,31 @@
       "到达新城市！太棒了！",
       "又解锁一座城！厉害！",
       "欢迎来到新地方！"
+    ],
+    "num": [
+      "零",
+      "一",
+      "二",
+      "三",
+      "四",
+      "五",
+      "六",
+      "七",
+      "八",
+      "九",
+      "十",
+      "百",
+      "千",
+      "余"
+    ],
+    "say_correct_is": [
+      "正确答案是"
+    ],
+    "say_half": [
+      "已经做完一半啦，加油！"
+    ],
+    "say_ten": [
+      "还剩十道题，冲刺啦！"
     ]
   },
   "files": {
@@ -96,6 +125,31 @@
       "travel_arrive_1.mp3",
       "travel_arrive_2.mp3",
       "travel_arrive_3.mp3"
+    ],
+    "num": [
+      "num_0.mp3",
+      "num_1.mp3",
+      "num_2.mp3",
+      "num_3.mp3",
+      "num_4.mp3",
+      "num_5.mp3",
+      "num_6.mp3",
+      "num_7.mp3",
+      "num_8.mp3",
+      "num_9.mp3",
+      "num_10.mp3",
+      "num_100.mp3",
+      "num_1000.mp3",
+      "num_yu.mp3"
+    ],
+    "say_correct_is": [
+      "say_correct_is_1.mp3"
+    ],
+    "say_half": [
+      "say_half_1.mp3"
+    ],
+    "say_ten": [
+      "say_ten_1.mp3"
     ]
   },
   "rate": "+15%",
