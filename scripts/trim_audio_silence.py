@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 r"""算术大冒险 - 语音 mp3 首尾静音裁剪器
 
-edge-tts 生成的 mp3 在每个音节前后都带较长静音（实测 41 个文件共 94.14s，
+edge-tts 生成的 mp3 在每个音节前后都带较长静音（原 41 个文件实测共 94.14s，
 其中首尾空白合计 42.73s，占 45%）。JS 侧 speakSequence() 靠 onended 串行拼接
 数字读音，每段 1.87s 里有 1.5s 是空白，导致「正确答案是 XXX」等提示拖沓。
 
 本脚本用 ffmpeg 的 silencedetect 找出首尾静音边界，保留极短 padding 后重新编码，
 让拼接语音紧凑自然。文件名不变，audio/manifest.json 无需改动。
+
+幂等（P0）：已达标素材（首尾静音均在 --verify 阈值内）一律跳过，绝不二次裁剪；
+否则下方 end = total - tail + TAIL_PAD 会重新补回尾部 padding，叠加 mp3 编码
+边界误差后尾部静音反超 VERIFY_TAIL_MAX，导致重复执行 trim 后 --verify 必然失败。
 
 用法：
   python scripts/trim_audio_silence.py            # 裁剪全部 audio/*.mp3
@@ -26,17 +30,20 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUDIO = os.path.join(ROOT, "audio")
 
-# 应存在的 mp3 数量：24 个原有场景语音 + 17 个数字拼接音节
-EXPECTED_MP3_COUNT = 41
-# 41 个原始 edge-tts mp3 的实测总时长，仅供 --verify 汇总估算「节省秒数」，
-# 不参与任何校验判定；素材重新生成后可用 --baseline-total 覆盖。
+# 应存在的 mp3 数量：24 个原有场景语音 + 54 个数字韵律单元/提示句素材
+EXPECTED_MP3_COUNT = 78
+# 历史基线：原 41 个 edge-tts mp3 的实测总时长。仅供 --verify 汇总里估算
+# 「节省秒数」的展示，属非阻塞提示，不参与任何校验判定；素材扩到 78 个后该
+# 数字已不具可比性，可用 --baseline-total 覆盖为实测值。
 DEFAULT_BASELINE_TOTAL = 94.14
 
 # 检测参数：低于 -45dB 且持续 >=50ms 视为静音
 SILENCE_DETECT = "silencedetect=noise=-45dB:d=0.05"
-# 保留的 padding：起点留 20ms 避免吃掉辅音，结尾留 80ms 避免字挨得太死
+# 保留的 padding：起点留 20ms 避免吃掉辅音，结尾留 60ms 避免字挨得太死。
+# 原 80ms 叠加 mp3 编码边界误差后实测尾部静音达 0.126~0.142s，会反超
+# VERIFY_TAIL_MAX=0.12s；改为 60ms 留出编码误差余量。
 HEAD_PAD = 0.02
-TAIL_PAD = 0.08
+TAIL_PAD = 0.06
 # 幂等阈值：已裁剪过的文件（首尾空白都足够短）跳过，避免二次编码损失音质
 SKIP_HEAD = 0.05
 SKIP_TAIL = 0.12
@@ -130,7 +137,14 @@ def trim_one(exe, path):
     total, head, tail = measure(exe, path)
     if total <= 0:
         return ("error: 无法解析时长", 0.0, 0.0)
+
+    # 幂等保护（P0，CI 阻塞修复）：已达标素材一律跳过，绝不进入下方裁剪逻辑。
+    # 第一段沿用旧 SKIP_* 阈值；第二段覆盖 head 落在 (SKIP_HEAD, VERIFY_HEAD_MAX]
+    # 但已满足 --verify 阈值的边界情况。二者缺一都会让「已裁剪素材重复执行 trim」
+    # 重新补回 TAIL_PAD，叠加编码误差后尾部静音反超 VERIFY_TAIL_MAX 而失败。
     if head <= SKIP_HEAD and tail <= SKIP_TAIL:
+        return ("skip", total, total)
+    if head <= VERIFY_HEAD_MAX and tail <= VERIFY_TAIL_MAX:
         return ("skip", total, total)
 
     start = max(0.0, head - HEAD_PAD)
@@ -245,6 +259,9 @@ def run_verify(exe, baseline_total):
           "静音总时长 %.2fs，相对裁剪前基线(%.2fs)节省 %.2fs" %
           (len(files), total, head_sum, tail_sum, head_sum + tail_sum,
            baseline_total, saved))
+    # 非阻塞提示：基线是旧 41 素材的历史值，展示用，不参与任何判定。
+    print("注：基线(%.2fs)为旧 41 素材历史实测值，仅供估算展示；"
+          "78 素材可用 --baseline-total 覆盖，不影响 VERIFY 判定。" % baseline_total)
     if errors:
         print("VERIFY_FAILED:")
         for e in errors:

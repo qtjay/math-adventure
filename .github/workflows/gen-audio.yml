@@ -41,6 +41,8 @@ jobs:
         if: ${{ inputs.force == 'true' }}
         run: |
           set -euo pipefail
+          # 54 条数字/提示句素材全部以 num_ / say_ 开头，此通配已全覆盖；
+          # 24 个原有场景语音不受影响，保留由 trim 幂等跳过。
           rm -f audio/num_*.mp3 audio/say_*.mp3
           echo "已清除旧 num_*/say_* 素材"
 
@@ -49,8 +51,9 @@ jobs:
           set -euo pipefail
           python scripts/gen_number_audio.py
 
-      # edge-tts 生成的 mp3 首尾带较长静音（实测合计约 42s 空白），
-      # 会让 JS 的 speakSequence 数字拼接提示拖沓。runner 自带 ffmpeg，直接裁剪。
+      # edge-tts 生成的 mp3 首尾带较长静音，会让 JS 的 speakSequence 数字拼接
+      # 提示拖沓。runner 自带 ffmpeg，直接裁剪；trim 已做幂等跳过，已达标素材
+      # 不会二次编码、不会重新补回 TAIL_PAD 导致尾部静音反超阈值。
       - name: Trim leading/trailing silence
         run: |
           set -euo pipefail
@@ -75,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: number-audio
-          # 裁剪会改动全部 41 个 mp3（含 24 个原有场景语音），artifact 需完整收录
+          # 完整收录 78 个 mp3（24 个场景语音 + 54 个数字/提示句素材）与 manifest
           path: audio/
           if-no-files-found: error
           retention-days: 30
@@ -88,7 +91,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B audio-assets
-          # 裁剪会改动全部 41 个 mp3（含原有场景语音），需整目录提交
+          # trim 幂等跳过已达标素材，仅提交实际发生变化的音频文件（整目录 add）
           git add -f audio/
           if git diff --cached --quiet; then
             echo "::notice::音频产物无变化，跳过提交"

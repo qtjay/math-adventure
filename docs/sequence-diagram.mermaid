@@ -1,0 +1,59 @@
+sequenceDiagram
+    autonumber
+    actor U as 儿童用户
+    participant RQ as renderQuestion/判题
+    participant SP as speak() 整句场景语音
+    participant WA as scheduleWrongAdvance
+    participant SC as speakCorrectAnswer
+    participant AV as answerVoiceFiles
+    participant PU as numberToProsodyUnits
+    participant SQ as speakSequence/_seqPump
+    participant AU as new Audio() 逐段
+    participant AD as advance() 切题守卫
+
+    U->>RQ: 提交答案(错误)
+    RQ->>SP: speak("wrong") 播整句安抚(Xiaoyi, 本轮不变)
+    RQ->>RQ: fillAnswerInBlank() 显示绿色正确答案
+    RQ->>WA: scheduleWrongAdvance(q, advance)
+    WA->>WA: hardTimer = setTimeout(doAdvance, 15000)
+    WA->>SC: speakCorrectAnswer(q, onDone)
+    SC->>AV: answerVoiceFiles(q)
+    AV->>PU: numberToProsodyUnits(q.ans)
+    PU-->>AV: 主答案韵律单元数组 或 [] (R10)
+    alt 余数题
+        AV->>PU: numberToProsodyUnits(q.remainder)
+        PU-->>AV: 余数韵律单元数组 或 [] (R11)
+    end
+    alt 任一返回 [] → 整句静默降级
+        AV-->>SC: []
+        SC-->>WA: played = false (同步回吐 onDone 由 syncDone 记下)
+        WA->>WA: setTimeout(doAdvance, wrongHoldMs(q)) 位数兜底停留
+        Note over RQ,WA: UI 绿色答案已独立显示，不受语音降级影响
+    else 正常序列
+        AV-->>SC: [correctIs, ...主单元, (yu), ...余单元]
+        SC->>SQ: speakSequence(files, 1750, onDone)
+        SC-->>WA: played = true
+        SQ->>SQ: _seqPump: effDelay=1750, setTimeout(kick, 1750)
+        SQ->>SP: kick(): pause _voiceEl() 防叠加
+        loop 每个韵律单元 (共 N 段)
+            SQ->>AU: new Audio("audio/"+file), onended=advance, volume=1
+            SQ->>SQ: guard = setTimeout(advance, 5000) 播放期兜底
+            AU-->>SQ: onended (该段真实播完)
+            SQ->>SQ: advance(): 清 guard, st.audio=null, 解绑事件
+            alt 还有下一段 (idx < N)
+                SQ->>SQ: gapTimer = setTimeout(playNext, 90) ★90ms 气口
+                Note over SQ,AU: 气口期无 Audio 播放 → 无两路相加/无淡变<br/>叠加素材 TAIL_PAD 80ms + HEAD_PAD 20ms ≈190ms 低能量区
+                SQ->>AU: 90ms 后 playNext() 播下一段
+            else 最后一段
+                SQ->>SQ: playNext() → finished() (不加气口)
+            end
+        end
+        SQ->>SQ: finished(): running=false, lastEndTs=Date.now()
+        SQ-->>WA: _seqFinish(task) → onDone() 整段真实播完
+        WA->>WA: clearTimeout(hardTimer)
+        WA->>WA: setTimeout(doAdvance, 1000) 播完 +1s
+    end
+    WA->>AD: doAdvance() → advance()
+    AD->>AD: if(!SESSION || SESSION.finished || SESSION!==s) return
+    AD->>RQ: renderQuestion() / finishSession() 切下一题
+    Note over SQ,AD: 退出练习时 stopSequence() 清理 gapTimer 并 token++<br/>回吐的 onDone 在 +1s 后被 SESSION 守卫挡住，不会误切新轮

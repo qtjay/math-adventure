@@ -1,26 +1,33 @@
 # -*- coding: utf-8 -*-
-"""算术大冒险 - 数字语音拼接素材生成器（音节 mp3 + 进度提示句）
+"""算术大冒险 - 数字语音韵律单元素材生成器（韵律单元 mp3 + 进度提示句）
 
-沿用 scripts/gen_audio.py 的 edge-tts 方式、同音色与同参数：
-  rate=+15%、pitch=+10Hz、并发 4、重试 4 次、幂等（已存在且非空则跳过）。
+沿用 scripts/gen_audio.py 的 edge-tts 方式、同参数：
+  rate=+0%、pitch=+0Hz、并发 4、重试 4 次、幂等（已存在且非空则跳过）。
 
-音色分配（与现有 24 条场景语音一致）：
-  num_* / say_half_* / say_ten_*      -> zh-CN-XiaoxiaoNeural（活泼女声，正确/鼓励类）
-  say_correct_is_*                    -> zh-CN-XiaoyiNeural（温柔女声，答错安抚类）
+音色分配（拼接句内部统一；24 条原有场景语音本轮不重生成、manifest 保持原值）：
+  num_* / say_correct_is_* / say_half_* / say_ten_*  -> zh-CN-XiaoxiaoNeural
 
-产出 17 个 mp3，并把新场景合并进 audio/manifest.json（保留原有 9 场景不动）：
-  num_0..num_9  零 一 二 三 四 五 六 七 八 九
-  num_10        十        num_100  百        num_1000 千
-  num_yu        余（余数题「2 余 1」）
-  say_correct_is_1  正确答案是
-  say_half_1        已经做完一半啦，加油！
-  say_ten_1         还剩十道题，冲刺啦！
+产出 54 个 mp3，并把这 4 个场景合并进 audio/manifest.json（保留原有 9 场景不动）：
+  num_0..num_9          零 一 二 三 四 五 六 七 八 九
+  num_10 十 / num_100 百 / num_1000 千 / num_yu 余 / num_wan 万
+          （num_100 / num_1000 / num_wan 为纯兼容兜底素材，读法不引用）
+  num_1wan..num_9wan    一万 ~ 九万
+  num_1qian..num_9qian  一千 ~ 九千
+  num_1bai..num_9bai    一百 ~ 九百
+  num_1shi..num_9shi    一十 ~ 九十（num_1shi 台词必须是「一十」）
+  say_correct_is_1      正确答案是（无标点）
+  say_half_1            已经做完一半啦，加油！
+  say_ten_1             还剩十道题，冲刺啦！
 
-JS 侧由 numberToSyllables() 把 0~9999 转成音节文件名数组，speakSequence() 顺序播放。
+台词一律纯汉字、禁止任何 SSML 标签（edge_tts 会 escape(text)，<break> 会被当
+正文念出）；3 条 say_* 整句保留中文逗号/感叹号，靠标点产生自然停顿。
+
+JS 侧由 numberToProsodyUnits() 把 0~99999 转成韵律单元文件名数组，
+speakSequence() 顺序播放（段间 90ms 气口）。
 
 用法：
   python scripts/gen_number_audio.py            # 生成并合并 manifest
-  python scripts/gen_number_audio.py --verify   # 只校验 17 个文件 + manifest 声明一致
+  python scripts/gen_number_audio.py --verify   # 只校验 54 个文件 + manifest 声明一致
 依赖：
   pip install edge-tts
 """
@@ -39,16 +46,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "audio")
 MANIFEST = os.path.join(OUT, "manifest.json")
 
-RATE = "+15%"
-PITCH = "+10Hz"
+RATE = "+0%"
+PITCH = "+0Hz"
 CONCURRENCY = 4
 RETRIES = 4
 
+# 拼接句内部统一声线；VOICE_CORRECT_IS 原为 VOICE_WRONG(Xiaoyi)，
+# 按 Q1/R3 改为与 num_* 一致的 Xiaoxiao，避免「正确答案是 + 数字」声线跳变。
 VOICE_NUM = "zh-CN-XiaoxiaoNeural"
-VOICE_WRONG = "zh-CN-XiaoyiNeural"
+VOICE_CORRECT_IS = VOICE_NUM
 
 # (场景, 文件名, 台词, 音色)
+# 顺序与 debug/prosody_oracle_report.json 的「JOBS 清单」逐条一致，
+# 也决定 manifest.lines.<scene> / manifest.files.<scene> 的列表顺序。
 JOBS = [
+    # 个位数字 / 独立「零」 + 省「一」的「十」 + 兼容兜底素材
     ("num", "num_0.mp3", "零", VOICE_NUM),
     ("num", "num_1.mp3", "一", VOICE_NUM),
     ("num", "num_2.mp3", "二", VOICE_NUM),
@@ -63,14 +75,57 @@ JOBS = [
     ("num", "num_100.mp3", "百", VOICE_NUM),
     ("num", "num_1000.mp3", "千", VOICE_NUM),
     ("num", "num_yu.mp3", "余", VOICE_NUM),
-    ("say_correct_is", "say_correct_is_1.mp3", "正确答案是", VOICE_WRONG),
+    ("num", "num_wan.mp3", "万", VOICE_NUM),
+    # 「数字+位权」韵律单元：万级
+    ("num", "num_1wan.mp3", "一万", VOICE_NUM),
+    ("num", "num_2wan.mp3", "二万", VOICE_NUM),
+    ("num", "num_3wan.mp3", "三万", VOICE_NUM),
+    ("num", "num_4wan.mp3", "四万", VOICE_NUM),
+    ("num", "num_5wan.mp3", "五万", VOICE_NUM),
+    ("num", "num_6wan.mp3", "六万", VOICE_NUM),
+    ("num", "num_7wan.mp3", "七万", VOICE_NUM),
+    ("num", "num_8wan.mp3", "八万", VOICE_NUM),
+    ("num", "num_9wan.mp3", "九万", VOICE_NUM),
+    # 「数字+位权」韵律单元：千级
+    ("num", "num_1qian.mp3", "一千", VOICE_NUM),
+    ("num", "num_2qian.mp3", "二千", VOICE_NUM),
+    ("num", "num_3qian.mp3", "三千", VOICE_NUM),
+    ("num", "num_4qian.mp3", "四千", VOICE_NUM),
+    ("num", "num_5qian.mp3", "五千", VOICE_NUM),
+    ("num", "num_6qian.mp3", "六千", VOICE_NUM),
+    ("num", "num_7qian.mp3", "七千", VOICE_NUM),
+    ("num", "num_8qian.mp3", "八千", VOICE_NUM),
+    ("num", "num_9qian.mp3", "九千", VOICE_NUM),
+    # 「数字+位权」韵律单元：百级
+    ("num", "num_1bai.mp3", "一百", VOICE_NUM),
+    ("num", "num_2bai.mp3", "二百", VOICE_NUM),
+    ("num", "num_3bai.mp3", "三百", VOICE_NUM),
+    ("num", "num_4bai.mp3", "四百", VOICE_NUM),
+    ("num", "num_5bai.mp3", "五百", VOICE_NUM),
+    ("num", "num_6bai.mp3", "六百", VOICE_NUM),
+    ("num", "num_7bai.mp3", "七百", VOICE_NUM),
+    ("num", "num_8bai.mp3", "八百", VOICE_NUM),
+    ("num", "num_9bai.mp3", "九百", VOICE_NUM),
+    # 「数字+位权」韵律单元：十级（num_1shi 必须读「一十」，不得省「一」）
+    ("num", "num_1shi.mp3", "一十", VOICE_NUM),
+    ("num", "num_2shi.mp3", "二十", VOICE_NUM),
+    ("num", "num_3shi.mp3", "三十", VOICE_NUM),
+    ("num", "num_4shi.mp3", "四十", VOICE_NUM),
+    ("num", "num_5shi.mp3", "五十", VOICE_NUM),
+    ("num", "num_6shi.mp3", "六十", VOICE_NUM),
+    ("num", "num_7shi.mp3", "七十", VOICE_NUM),
+    ("num", "num_8shi.mp3", "八十", VOICE_NUM),
+    ("num", "num_9shi.mp3", "九十", VOICE_NUM),
+    # 提示句：correctIs 无标点；两条进度句保留中文逗号/感叹号产生自然停顿
+    ("say_correct_is", "say_correct_is_1.mp3", "正确答案是", VOICE_CORRECT_IS),
     ("say_half", "say_half_1.mp3", "已经做完一半啦，加油！", VOICE_NUM),
     ("say_ten", "say_ten_1.mp3", "还剩十道题，冲刺啦！", VOICE_NUM),
 ]
 
+# merge_manifest() 只覆盖这 4 个 key；其余 9 个原有场景由 verify() 保护。
 SCENE_VOICE = {
     "num": VOICE_NUM,
-    "say_correct_is": VOICE_WRONG,
+    "say_correct_is": VOICE_CORRECT_IS,
     "say_half": VOICE_NUM,
     "say_ten": VOICE_NUM,
 }
@@ -212,7 +267,7 @@ async def main(retries=RETRIES):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="生成数字语音拼接素材")
+    ap = argparse.ArgumentParser(description="生成数字语音韵律单元素材")
     ap.add_argument("--verify", action="store_true", help="只校验素材与 manifest，不生成")
     ap.add_argument("--retries", type=int, default=RETRIES,
                     help="单条素材失败重试次数（默认 4；本机快速探测可设 1）")
