@@ -1,5 +1,5 @@
 /* 算术大冒险 · Service Worker：应用外壳离线缓存 */
-var CACHE = "math-adventure-v2";
+var CACHE = "math-adventure-v3";
 var SHELL = [
   "./",
   "./index.html",

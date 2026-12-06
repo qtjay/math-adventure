@@ -46,7 +46,7 @@ function main() {
   const AUDIO_DST = path.join(WWW_DIR, "audio");
   if (fs.existsSync(AUDIO_SRC)) {
     fs.mkdirSync(AUDIO_DST, { recursive: true });
-    const audios = fs.readdirSync(AUDIO_SRC).filter(f => /\.(mp3|json)$/i.test(f));
+    const audios = fs.readdirSync(AUDIO_SRC).filter(f => /\.(mp3|wav|json)$/i.test(f));
     let audioBytes = 0;
     for (const f of audios) {
       fs.copyFileSync(path.join(AUDIO_SRC, f), path.join(AUDIO_DST, f));
