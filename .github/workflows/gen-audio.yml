@@ -16,7 +16,7 @@ on:
           - 'true'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   gen:
@@ -69,3 +69,20 @@ jobs:
             audio/manifest.json
           if-no-files-found: error
           retention-days: 30
+
+      # artifact 下载偶发受本机网络/代理阻断，故额外把产物提交到专用分支，
+      # 由主理人通过 git 取回（与 SSH 推送同一通道，稳定可靠）。仅动音频文件。
+      - name: Commit audio to assets branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B audio-assets
+          git add -f audio/num_*.mp3 audio/say_*.mp3 audio/manifest.json
+          if git diff --cached --quiet; then
+            echo "::notice::音频产物无变化，跳过提交"
+            exit 0
+          fi
+          git commit -m "ci: 生成数字语音拼接素材 (run $GITHUB_RUN_ID)"
+          git push --force origin audio-assets
+          echo "::notice::已把音频产物推送到 audio-assets 分支"
