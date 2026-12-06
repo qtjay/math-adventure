@@ -8,9 +8,12 @@ edge-tts 生成的 mp3 在每个音节前后都带较长静音（原 41 个文�
 本脚本用 ffmpeg 的 silencedetect 找出首尾静音边界，保留极短 padding 后重新编码，
 让拼接语音紧凑自然。文件名不变，audio/manifest.json 无需改动。
 
-幂等（P0）：已达标素材（首尾静音均在 --verify 阈值内）一律跳过，绝不二次裁剪；
-否则下方 end = total - tail + TAIL_PAD 会重新补回尾部 padding，叠加 mp3 编码
-边界误差后尾部静音反超 VERIFY_TAIL_MAX，导致重复执行 trim 后 --verify 必然失败。
+幂等（P0，方案 A+）：已达标素材（head<=VERIFY_HEAD_MAX 且 tail<=VERIFY_TAIL_MAX）
+一律跳过，绝不二次裁剪。TAIL_PAD=0.08（R6 尾部 80ms padding，也是 R1 段间
+气口的来源）与 HEAD_PAD=0.02 均为受保护常量，绝对不得调小；CI runner 系统
+ffmpeg/libmp3lame 对编码后尾部静音有约 +50ms 偏移（本地 imageio-ffmpeg 复现
+不了），故 SKIP_TAIL / VERIFY_TAIL_MAX 统一放宽到 0.16 容纳该偏移，不靠压小
+TAIL_PAD 硬凑 0.12，也不放宽 HEAD 判定。
 
 用法：
   python scripts/trim_audio_silence.py            # 裁剪全部 audio/*.mp3
@@ -140,10 +143,12 @@ def trim_one(exe, path):
     if total <= 0:
         return ("error: 无法解析时长", 0.0, 0.0)
 
-    # 幂等保护（P0，CI 阻塞修复）：已达标素材一律跳过，绝不进入下方裁剪逻辑。
-    # 第一段沿用旧 SKIP_* 阈值；第二段覆盖 head 落在 (SKIP_HEAD, VERIFY_HEAD_MAX]
-    # 但已满足 --verify 阈值的边界情况。二者缺一都会让「已裁剪素材重复执行 trim」
-    # 重新补回 TAIL_PAD，叠加编码误差后尾部静音反超 VERIFY_TAIL_MAX 而失败。
+    # 幂等保护（P0，CI 阻塞修复，方案 A+）：已达标素材一律跳过，绝不进入下方
+    # 裁剪逻辑。TAIL_PAD=0.08 是 R6/R1 气口的受保护常量，不得调小；CI runner
+    # 的 ffmpeg/libmp3lame 重编码后会额外补约 +50ms 尾部静音，故 SKIP_TAIL 与
+    # VERIFY_TAIL_MAX 统一放宽到 0.16 容纳该偏移（本地 imageio-ffmpeg 复现不了）。
+    # 第一段沿用 SKIP_* 阈值作更严格兜底；第二段引用放宽后的 VERIFY_* 阈值，
+    # 覆盖 tail 落在 (0.12, 0.16] 的 CI 已裁剪素材，避免二次重编码改写字节。
     if head <= SKIP_HEAD and tail <= SKIP_TAIL:
         return ("skip", total, total)
     if head <= VERIFY_HEAD_MAX and tail <= VERIFY_TAIL_MAX:

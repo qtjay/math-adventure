@@ -1066,51 +1066,70 @@ var AUDIO_MAP={
 /* 说明：只保留实际被调用的场景。signin（签到功能已删）、travel_next/travel_done（无调用点）、
    city（世界城市无专属 mp3，speak("city") 统一回退 travel_arrive）均已移除。 */
 
-/* ---------- 数字语音拼接素材（edge-tts 生成，见 scripts/gen_number_audio.py） ----------
-   与 AUDIO_MAP 分开维护：AUDIO_MAP 是整句场景语音，这里是可拼接的音节/提示句。
+/* ---------- 数字语音韵律单元素材（edge-tts 生成，见 scripts/gen_number_audio.py） ----------
+   与 AUDIO_MAP 分开维护：AUDIO_MAP 是整句场景语音，这里是可拼接的韵律单元/提示句。
    全部为打包进 APK 的本地 mp3，应用内不发起任何网络请求。
-   num_*.mp3 用 zh-CN-XiaoxiaoNeural；say_correct_is_1.mp3 用 zh-CN-XiaoyiNeural（答错安抚），
-   say_half_1 / say_ten_1 用 zh-CN-XiaoxiaoNeural；统一 rate=+15%、pitch=+10Hz。 */
+   拼接句内部统一 zh-CN-XiaoxiaoNeural、rate=+0%、pitch=+0Hz；24 个场景语音不动。
+   阶段 3：按「数字+位权」韵律单元拼接（一千/四百/二十/五），而非逐字蹦音，
+   4 位答案从 7 段降到 4 段。段间气口由素材自带 TAIL_PAD=80ms(+HEAD_PAD=20ms)
+   提供，speakSequence 播放链路保持纯串行、不插定时器、不做淡变。 */
 var NUMBER_VOICE={
+  /* 个位数字 / 独立「零」：索引 0~9 */
   digits:["num_0.mp3","num_1.mp3","num_2.mp3","num_3.mp3","num_4.mp3",
           "num_5.mp3","num_6.mp3","num_7.mp3","num_8.mp3","num_9.mp3"],
-  ten:"num_10.mp3",hundred:"num_100.mp3",thousand:"num_1000.mp3",
+  /* 「数字+位权」韵律单元：索引 1~9 有效，索引 0 占位空串 */
+  wan :["","num_1wan.mp3","num_2wan.mp3","num_3wan.mp3","num_4wan.mp3","num_5wan.mp3","num_6wan.mp3","num_7wan.mp3","num_8wan.mp3","num_9wan.mp3"],
+  qian:["","num_1qian.mp3","num_2qian.mp3","num_3qian.mp3","num_4qian.mp3","num_5qian.mp3","num_6qian.mp3","num_7qian.mp3","num_8qian.mp3","num_9qian.mp3"],
+  bai :["","num_1bai.mp3","num_2bai.mp3","num_3bai.mp3","num_4bai.mp3","num_5bai.mp3","num_6bai.mp3","num_7bai.mp3","num_8bai.mp3","num_9bai.mp3"],
+  shi :["","num_1shi.mp3","num_2shi.mp3","num_3shi.mp3","num_4shi.mp3","num_5shi.mp3","num_6shi.mp3","num_7shi.mp3","num_8shi.mp3","num_9shi.mp3"],
+  /* 省「一」的独立「十」：10~19 读「十/十一…」，必须保留并被引用 */
+  ten:"num_10.mp3",
+  /* 纯兼容/兜底素材：登记在 manifest 中，但读法算法不得引用 */
+  hundred:"num_100.mp3",thousand:"num_1000.mp3",wanUnit:"num_wan.mp3",
   yu:"num_yu.mp3",correctIs:"say_correct_is_1.mp3",
   half:"say_half_1.mp3",tenLeft:"say_ten_1.mp3"
 };
 
-/* 纯函数：把 0~9999 的整数转成中文读法对应的音节 mp3 文件名数组。
-   规则：10 读「十」不读「一十」；11 读「十一」；中间缺位补「零」；末尾零不读。
-   超出 [0,9999] 或非法值返回空数组（调用方据此跳过整句，不播半句）。 */
-function numberToSyllables(n){
-  var v=Number(n);
-  if(!isFinite(v))return [];
-  v=Math.floor(v);
-  if(v<0||v>9999||v!==Number(n))return [];
-  var d=NUMBER_VOICE.digits;
-  if(v===0)return [d[0]];
-  var units=["",NUMBER_VOICE.ten,NUMBER_VOICE.hundred,NUMBER_VOICE.thousand];
-  var out=[],zeroPending=false,sawDigit=false;
+/* 纯函数：0~99999 的非负整数 -> 「数字+位权」韵律单元 mp3 文件名数组。
+   R-1 零：末尾连续 0 不读、中间连续多个 0 只读一个「零」、不得连续两个「零」；
+   R-2 万级：W=0 走个级；R=0 →「X万」；R>=1000 不加零；0<R<1000 → 补「零」再接个级；
+   R-3 省「一」仅当整句最高有效位为十位（10~19），高位已读出时十位 1 读「一十」；
+   R-4 个级逐位；R-5 余数主答案各自独立。
+   输入契约：仅 number 类型 [0,99999] 整数；其余（负数/小数/NaN/Infinity/null/字符串）
+   一律返回 []（整句静默，不播半句）。超出 99999 也静默，UI 仍显示绿色正确答案。 */
+function numberToProsodyUnits(n){
+  if(typeof n!=="number"||!isFinite(n)||Math.floor(n)!==n||n<0||n>99999)return [];
+  var V=NUMBER_VOICE;
+  if(n===0)return [V.digits[0]];                        /* R-1：零 */
+  var W=Math.floor(n/10000),R=n%10000;
+  if(W===0)return _readBelow10000(n,false);             /* R-2：W=0 按个级读 */
+  var out=[V.wan[W]];                                   /* 「X万」，W∈1..9 */
+  if(R===0)return out;                                  /* R-2：R=0 →「X万」 */
+  if(R>=1000)return out.concat(_readBelow10000(R,true)); /* R-2：R>=1000 不加零 */
+  out.push(V.digits[0]);                                /* R-2：0<R<1000 → 补「零」 */
+  return out.concat(_readBelow10000(R,true));
+}
+function _readBelow10000(r,hasHigher){
+  var V=NUMBER_VOICE,out=[],zeroPending=false,sawDigit=false;
   for(var pos=3;pos>=0;pos--){
-    var digit=Math.floor(v/Math.pow(10,pos))%10;
-    if(digit===0){
-      if(sawDigit)zeroPending=true;
-      continue;
-    }
-    if(zeroPending&&out.length){out.push(d[0]);}
+    var d=Math.floor(r/Math.pow(10,pos))%10;
+    if(d===0){if(sawDigit)zeroPending=true;continue}    /* 末尾零不读 */
+    if(zeroPending&&out.length)out.push(V.digits[0]);   /* 中间连续零只读一个 */
     zeroPending=false;
-    /* 只有最高位是十位且为 1 时省略「一」：10/11~19 读「十/十一…」，110 读「一百一十」 */
-    if(!(pos===1&&digit===1&&!sawDigit))out.push(d[digit]);
-    if(units[pos])out.push(units[pos]);
+    if(pos===1&&d===1&&!sawDigit&&!hasHigher)out.push(V.ten); /* 省「一」：仅 10~19 */
+    else if(pos===0)out.push(V.digits[d]);              /* 个位只数字 */
+    else if(pos===1)out.push(V.shi[d]);
+    else if(pos===2)out.push(V.bai[d]);
+    else out.push(V.qian[d]);
     sawDigit=true;
   }
   return out;
 }
-/* 组装「正确答案是 XXX」的语音序列；答案/余数超出 9999 时返回空数组（整句不播） */
+/* 组装「正确答案是 XXX」的语音序列；答案/余数超出 99999 或非法时返回空数组（整句不播） */
 function answerVoiceFiles(q){
-  var ans=numberToSyllables(q&&q.ans);
+  var ans=numberToProsodyUnits(q&&q.ans);
   if(!ans.length)return [];
-  var rem=q.remainder?numberToSyllables(q.remainder):[];
+  var rem=q.remainder?numberToProsodyUnits(q.remainder):[];
   if(q.remainder&&!rem.length)return [];
   var files=[NUMBER_VOICE.correctIs].concat(ans);
   if(q.remainder)files=files.concat([NUMBER_VOICE.yu],rem);
@@ -1872,7 +1891,7 @@ function _seqPump(){
 }
 /* 「正确答案是 XXX」：等整句安抚语音播完再起播。首尾静音裁剪后 wrong_*.mp3
    整句最长 1.63s，留约 120ms 解码/播放启动余量，故等 1750ms 起播；
-   允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 9999 整句跳过。 */
+   允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 99999 整句跳过。 */
 var CORRECT_ANSWER_VOICE_DELAY=1750;
 /* ---------- 答错切题时机：跟着语音真实播完走 ----------
    正常路径：等「正确答案是 XXX」拼接语音整段（起播延迟 + 所有音节串行）真实播完，
@@ -1888,11 +1907,13 @@ var WRONG_DIGIT_BONUS_MS=500;          /* 兜底停留：答案每多一位 +0.5
 var WRONG_HOLD_MAX=8000;               /* 仅「语音不可用」时位数兜底停留的封顶 */
 /* 硬兜底与上面的兜底停留封顶必须拆开：真机实测 4 位答案(7 音节/8 段)拼接语音
    约 7.63s，播完再等 1s ≈ 8.63s；若硬兜底也用 8000ms 会在语音播完前抢跑切题，
-   把最后一段尾巴切掉。放宽到 12000ms 保证「播完 +1s」正常路径不被截断，
-   同时仍能在 onDone 永不回调时兜底防卡死（绝对上限 12s）。 */
-var WRONG_VOICE_HARD_LIMIT_MS=12000;
+   把最后一段尾巴切掉。放宽到 15000ms 保证「播完 +1s」正常路径不被截断，
+   同时仍能在 onDone 永不回调时兜底防卡死（绝对上限 15s）。
+   韵律单元拼接后最坏句「99999 余 9999」总链路估算约 12.5~13.4s，
+   原 12000ms 会抢跑；此兜底只在异常路径生效，正常切题节奏零影响。 */
+var WRONG_VOICE_HARD_LIMIT_MS=15000;
 /* 正确答案的十进制位数：ans 位数 + 余数位数（如「1499 余 3」视为 5 位）。
-   答案保证是 0~9999 的非负整数；q / ans 异常时返回 1（即 0 加成）。 */
+   答案语音覆盖 0~99999；q / ans 异常时返回 1（即 0 加成）。 */
 function answerDigits(q){
   try{
     if(!q||q.ans===undefined||q.ans===null)return 1;
@@ -2851,7 +2872,7 @@ VIEWS_setup=function(opts){
   h+='<div class="divider"></div><div class="label">答案范围（和 / 差 / 积 / 商）</div>'
     +'<div class="row" style="gap:8px"><div class="grow"><div class="label">最小</div><input type="number" id="cAnsMin" value="'+(c.ansMin||"")+'" placeholder="不限" min="0" style="width:100%"></div>'
     +'<div class="grow"><div class="label">最大</div><input type="number" id="cAnsMax" value="'+(c.ansMax||"")+'" placeholder="不限" min="0" style="width:100%"></div></div>'
-    +'<div class="tiny muted" style="margin-top:6px">留空表示不限；设定后答案落在区间内，两数与三数题都生效（专项练习答案等于指定数字时不受此限制）</div>';
+    +'<div class="tiny muted" style="margin-top:6px">留空表示不限；设定后答案落在区间内，两数与三数题都生效（专项练习答案等于指定数字时不受此限制）。答案语音播报支持 0~99999；超过 99999 时只显示正确答案、不播报语音。</div>';
   h+='<div class="divider"></div><div class="label">每个运算符可选的运算</div>';
   for(var si=0;si<n-1;si++){
     var pool=c.opSlots[si]||c.ops;

@@ -2,12 +2,14 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | **v1.3.1-design（增量修订版）** —— 依据 PRD v1.1 + 主理人 4 组追加实测修订 |
-| 代码基线 | `cf44e53` = v1.2.9（已回退 v1.2.8 WAV/内存 crossfade，现为 mp3 逐段 `speakSequence()` 纯串行播放，无淡变、无相加） |
-| 需求基线 | PM 许清楚《增量 PRD v1.1》全文（R1~R17 / Q1~Q11 / 0~99999 读法规则 / 验收口径） |
+| 文档版本 | **v1.3.2-design（增量修订版）** —— 依据 **PRD v1.5 定稿** + 主理人 4 组追加实测 + PM 三点确认修订；与 PRD v1.5 完全对齐 |
+| 代码基线 | `cf44e53` = v1.2.9（已回退 v1.2.8 WAV/内存 crossfade，现为 mp3 逐段 `speakSequence()` 纯串行播放，无淡变、无相加）；T01 已由工程师提交 `dd9224d` / `5f077cd` |
+| 需求基线 | PM 许清楚《增量 PRD **v1.5** 定稿》全文（R1~R18 / Q1~Q11 / 0~99999 读法规则 / 验收口径） |
 | 用户原话 | 「阶段 2改善了很多，采用，另外加上阶段3，最大覆盖0-99999」 |
 | 设计范围 | **只读分析 + 输出文档，不修改任何产品代码**；临时验证脚本放 `debug/`（已被 `.gitignore` 忽略） |
-| 交付物 | `docs/system_design.md`、`docs/sequence-diagram.mermaid`、`docs/class-diagram.mermaid`；验证脚本 `debug/prosody_oracle_check.py`、`debug/verify_trim_idempotency.py` |
+| 交付物 | `docs/system_design.md`、`docs/sequence-diagram.mermaid`、`docs/class-diagram.mermaid`；验证脚本 `debug/prosody_oracle_check.py`、`debug/verify_trim_idempotency.py`、`debug/verify_trim_minimal.py` |
+
+> **v1.3.2 相对 v1.3.1**：按 PM v1.3 三点确认，修正 §1.8.3 的措辞 —— **`trim_one()` 的跳过 `if` 是既有逻辑，A+ 不新增、不重复、不改写它**；最小必需改动只是 `SKIP_TAIL` / `VERIFY_TAIL_MAX` 两个常量放宽到 0.16（+ 计数 78 + 基线说明），已用 `debug/verify_trim_minimal.py` 对照验证（`current` 版 3 个 CI 偏移素材 skip、字节不变、`VERIFY_OK`）。另精确化 §1.3.6 的 `speak()` 表述、把 §1.3.5 的「未来启用边界」明确标注为归档说明。**结论与 PRD v1.3 完全一致：R1 固定下限 ≥90ms、本轮不做淡变、C9 加固为 P2 可选。**
 
 > **v1.3.1 相对 v1.3.0 的三处实质修订（务必以本版为准）**
 > 1. **R1「90ms 气口」改判为「靠素材自带 `TAIL_PAD=80ms` 满足，`speakSequence` 零改动、JS 插定时器标为不做」** —— 主理人实测 11 个素材尾部连续静音 80~100ms；本地 `silencedetect` 实测 41 个素材 tail 0.073~0.089s；CI 侧 tail 0.126~0.142s。段间天然低能量区 ≥90ms，且 `onended`/切题链路零回归。详见 §1.3。
@@ -29,7 +31,7 @@
 |---|---|---|
 | D1 | **纯串行 mp3 播放下如何满足「段间 ≥90ms 低能量区」**，同时不回潮 v1.2.8 式波形相加/淡变、不拖慢节奏 | **靠素材自带 `TAIL_PAD=80ms`（+`HEAD_PAD=20ms`），`speakSequence` 零改动**；明确否决 JS `setTimeout` 气口（会拖长每段、放大 Q10）。见 §1.3 |
 | D2 | 0~99999 读法在「数字+位权」韵律单元粒度下的正确性（万级补零、省「一」、连续零、末尾零） | 拆成 `numberToProsodyUnits(n)` + `_readBelow10000(r, hasHigher)` 两个纯函数；已用 Python oracle 对 25 必过 + 22 补充样例 + 全量 100000 个整数验证通过。见 §3.3 |
-| D3 | **CI `trim_audio_silence.py` 幂等缺陷（P0 阻塞）**：已裁剪素材二次裁剪后尾部超 `VERIFY_TAIL_MAX=0.12` → `VERIFY_FAILED` → CI 不上传 artifact / 不 push `audio-assets` | 方案 **A+**：幂等跳过改用「已达标即跳过」+ `SKIP_TAIL`/`VERIFY_TAIL_MAX` 统一放宽到 **0.16**；`TAIL_PAD=0.08` 保持不动。见 §1.8 |
+| D3 | **CI `trim_audio_silence.py` 幂等缺陷（P0 阻塞）**：已裁剪素材二次裁剪后尾部超 `VERIFY_TAIL_MAX=0.12` → `VERIFY_FAILED` → CI 不上传 artifact / 不 push `audio-assets` | 方案 **A+**：`SKIP_TAIL`/`VERIFY_TAIL_MAX` **两个常量同步放宽到 0.16**（`SKIP_TAIL` 就是既有跳过 `if` 的阈值，放宽后自动生效，**不新增/不改写跳过逻辑**）；`TAIL_PAD=0.08` 保持不动。见 §1.8 |
 | D4 | 素材生成链路的环境约束 | 本地 edge-tts 连不上微软端点；edge-tts 不支持自定义 SSML；只能走 CI(`force=true`) → `audio-assets` 分支 → git 取回。工程师不调 TTS。见 §1.2 Q6/Q9 |
 | D5 | 54 个 JOBS / manifest / 78 计数 / 两份 audio / 四份 HTML 的一致性 | 单一契约源：`gen_number_audio.py` 的 `JOBS` ↔ `index.html` 的 `NUMBER_VOICE` ↔ `audio/manifest.json`；`trim` 的 `EXPECTED_MP3_COUNT=78` 兜底计数；产物由三条生成命令齐跑。见 §3.5 / §8 |
 | D6 | 切题节奏不回归（onDone 语义、硬兜底、SESSION 守卫、答对 650ms、1750ms 起播延迟） | 播放链路零改动 → 全部原样保留；唯一需按 §1.7 处理的是 `WRONG_VOICE_HARD_LIMIT_MS` |
@@ -99,7 +101,8 @@
 #### 1.3.5 R2 定性（按 PRD v1.1 修正，不能写「已天然满足无需改动」）
 
 - **「不相加」= 硬约束（P0 验收项）**：由「单 `Audio` 实例 + `onended` 串行推进 + 段间无重叠 + `a.volume=1` 恒定」保证。**本轮不新增任何波形处理**，并在 T05 用 `debug/measure_gap.py` 客观验证「拼接点无两路叠加」。当前 v1.2.9 连淡变都没有，故「不相加」也是**必须显式验收**的约束，而非可以默认略过。
-- **「端点淡变（先淡出后淡入）」= 可选增强，本轮明确不启用**（登记为「不做的决策」）：理由同 §1.2。若未来启用，安全边界是：**只允许离线预处理进素材、先淡出后淡入的短处理；禁止运行时两路波形相加、禁止 overlap-add、禁止多段合成单文件 crossfade**。
+- **「端点淡变（先淡出后淡入）」= 本轮不做**（与 PRD v1.3 一致：保持纯串行不相加；主理人原口径里的「淡变」本就是可选增强，经实测不启用）。理由同 §1.2。
+  > **以下仅为归档说明，不属于本轮任务，工程师不得实现**：若未来启用，安全边界是「只允许离线预处理进素材、先淡出后淡入的短处理；禁止运行时两路波形相加、禁止 overlap-add、禁止多段合成单文件 crossfade」。本轮 `index.html` 播放链路不存在任何淡变实现。
 - 任务分解里 R2 以 **T05 的独立 P0 验收项 + P2 可选增强（本轮不做）** 呈现，不作为「无需改动」项。
 
 #### 1.3.6 对 `onDone` / 切题链路的影响（播放链路零改动 → 全部零影响）
@@ -113,7 +116,7 @@
 | 语音关闭 / 素材缺失 / 无 `Audio` 的同步回吐 `onDone`（`returned/syncDone/played`） | **不变** |
 | 答对 650ms / 进度提示单段 `speakSequence(extra,1900)` | **不变** |
 | 1750ms 起播延迟（等 `wrong_*.mp3` 最长 1.63s） | **仍够**（24 场景语音未变） |
-| `speak()` 防叠加守卫 `if(_seqState.running&&_seqState.audio)return` | **本轮不动**：段间 `audio=null` 的窗口是现状既有（非本轮引入），不插气口就不会新增风险。可降为 P2 可选取舍 |
+| `speak()` 防叠加守卫 `if(_seqState.running&&_seqState.audio)return` | **本轮不动 / P2 可选加固**（与 PRD v1.3 C9 一致，非必做、不阻塞验收）。改判后 `advance()` **同步**调用 `playNext()`，`st.audio` 由 `null` 变为新 `Audio` 在同一个调用栈内完成，`speak()` 作为另一个 task 无法插入观察 → **「`running===true && audio===null`」窗口在 JS 单线程内不可观测**，该风险前提消失（PM v1.3 的推理，比 v1.3.1 原表述更严谨）。`if(_seqState.running)return` 虽更严谨、仅 1 行，但本轮播放链路零改动，故不做 |
 
 ### 1.4 Q1~Q11 逐条技术判定（v1.1 修订）
 
@@ -179,8 +182,9 @@ PRD 的「最坏句 <11s」是**产品体验上限（语音串）**，是另一�
 **结论**：
 1. **不插 JS 气口是 Q10 的最大缓解措施**：最坏句省 `(段数-1)×90ms`（12 段省 990ms），总链路从原估算 14.6s 降到 12.5~13.4s；「最坏句 <11s」（语音串）中值 9.8~10.7s **基本达标**。
 2. **12000ms 在中值下仍临界/略超**（12.5~13.4s），存在抢跑截断尾巴的风险 → **仍推荐本轮直接上调 `WRONG_VOICE_HARD_LIMIT_MS` 到 15000**：硬兜底只在 `onDone` 永不回调的异常路径生效，正常「播完 +1s」由真实回调驱动，**上调对正常切题节奏零影响**；15000 覆盖到语音串 12250ms，按中值估算余量充足。
+   > **两条约束的大小关系（按 PM v1.4 C2 补充，避免误以为「满足一条即可」）**：「语音串 ≤9250ms（硬兜底 12000）/ ≤12250ms（硬兜底 15000）」与「最坏句 <11s」**都是对「语音串」的约束、彼此独立且不能互相替代**。硬兜底取 12000 时 9250ms 更严；**上调到 15000 后安全线放宽到 12250ms，此时 11s 体验线反而成为更严的一条**，验收需两条同时满足。
 3. **R17 真机复测仍照做**，且 T05 需**额外补测** `99999 余 9999` / `99999 余 99999` 两句总链路（PRD 14 句盲听样本未覆盖极端）。判定用精确公式；若实测 >15000ms 再评审。
-4. 若主理人坚持「先复测再定」，则 15000 作为**待拍板项 1**，T05 把该实测列为 **P0 阻塞项**，命中 `1750+语音串+1000>硬兜底` 即上调并**重跑 T04 三条生成命令**。
+4. **状态更新（PRD v1.5 定稿）**：主理人**已拍板上调到 15000，且 `index.html` 已落地**（`WRONG_VOICE_HARD_LIMIT_MS=15000`），本项不再是待拍板项。R17 真机复测仍照做；若实测 `1750 + 语音串 + 1000 > 15000`（语音串 >12250ms）再评审，届时若需调整须**重跑 T04 三条生成命令**。
 
 ### 1.8 ★ P0 阻塞缺陷：CI `trim_audio_silence.py` 幂等失败（修法 A+）
 
@@ -195,42 +199,59 @@ PRD 的「最坏句 <11s」是**产品体验上限（语音串）**，是另一�
 
 | 实测 | 结果 |
 |---|---|
-| 本地 `python scripts/trim_audio_silence.py --verify`（imageio-ffmpeg v9.0.2） | 41 个文件 **tail 0.073~0.089s、head 0.000s、VERIFY_OK**（本地无法复现 CI 失败） |
+| 本地 `python scripts/trim_audio_silence.py --verify`（imageio-ffmpeg v9.0.2，**修复前基线、彼时 `EXPECTED_MP3_COUNT=41`**） | 41 个文件 **tail 0.073~0.089s、head 0.000s、VERIFY_OK**（本地无法复现 CI 失败） |
 | 构造 tail≈0.129~0.135s 的「CI 偏移」素材，跑**原版** `run_trim` | 不 skip（>0.12）→ 重裁剪 → 本地编码后 tail 回到 0.081~0.085 → 本地 `VERIFY_OK` |
-| 同一批素材跑**修法版 A+** `run_trim` | **3 个 CI 偏移素材全部 `skip`、字节 hash 不变**；1 个「原始长静音 tail 1.079s」仍被正常裁剪到 0.079s；`run_verify` **VERIFY_OK** |
+| 同一批素材跑**修法版**（两阈值 0.16）`run_trim` | **3 个 CI 偏移素材全部 `skip`、字节 hash 不变**；1 个「原始长静音 tail 1.079s」仍被正常裁剪到 0.079s；`run_verify` **VERIFY_OK** |
+
+> 注：该脚本的「修法版」额外把跳过 `if` 里的 `SKIP_HEAD` 换成 `VERIFY_HEAD_MAX`（可选语义统一）；**最小修法不需要动这行**，已由 `debug/verify_trim_minimal.py` 单独对照验证，见附录 C2 与 §1.8.3。
 
 **根因精确化**：这不是纯逻辑死循环，而是 **CI runner 系统 ffmpeg / libmp3lame 与本地 imageio-ffmpeg 的「编码后尾部静音」测量偏移约 +50ms**（CI 侧裁剪后 tail 恒为 0.126~0.142s），使 `VERIFY_TAIL_MAX=0.12` 无论如何过不了；同时 `SKIP_TAIL=0.12` 会让 CI 上的 24 个场景语音被误判为「未达标」而二次改写，违反「24 场景语音字节不变」。
 
-#### 1.8.3 修法判定：**采纳方案 A，但必须做「A+」补全**（单独 A 或单独 C 都不够）
+#### 1.8.3 修法判定：**A+ = 两个阈值同步放宽；不新增、不改写跳过逻辑**
+
+> **PM v1.3 指出的关键歧义（已核实并采纳）**：`trim_one()` **本来就有**幂等跳过：
+> ```python
+> if head <= SKIP_HEAD and tail <= SKIP_TAIL:
+>     return ("skip", total, total)
+> ```
+> 其中 **`SKIP_TAIL` 正是跳过判定所用的阈值**。因此把 `SKIP_TAIL` 从 `0.12` 放宽到 `0.16` 后，**原有 `if` 自动**让 CI 侧 tail 0.126~0.142 的 24 个场景语音 `skip`，**不需要新增任何跳过逻辑，也不需要改写这行 `if`**。v1.3.1 里「`trim_one()` 改用『已达标即跳过』」的措辞容易被误读成「要重复实现已有逻辑」，本版更正。
 
 | 方案 | 判定 |
 |---|---|
-| A（主理人倾向）「已达标则跳过」 | ⚠️ **单独做无效**：若仍用 `tail<=VERIFY_TAIL_MAX(0.12)`，CI 上 tail 0.126~0.142 **仍不 skip**，24 场景语音照样被改写 |
-| C 只放宽 `VERIFY_TAIL_MAX` | ❌ **不推荐（治标）**：`--verify` 能过，但 `trim_one()` 仍会对 24 场景语音二次裁剪、字节被改写，违反 R3/验收 |
+| A（主理人倾向）「已达标则跳过」 | ⚠️ **不用新增**：跳过 `if` 已存在。**关键是阈值** —— 若 `SKIP_TAIL` 仍为 0.12，CI 上 tail 0.126~0.142 **不会 skip**，24 场景语音照样被二次改写 |
+| C 只放宽 `VERIFY_TAIL_MAX` | ❌ **不推荐（治标）**：`--verify` 能过，但 `SKIP_TAIL` 仍 0.12 → `trim_one()` 仍二次裁剪 24 场景语音、字节被改写，违反 R3/验收 |
 | B CI 只对本次新生成文件 trim | ⚠️ 可行但改动大（需给 trim 传文件列表 + `--verify` 分组校验），本轮不取 |
-| **A+ = 幂等跳过 + 阈值统一放宽（推荐）** | ✅ **采纳**：两条同时做，且**跳过判定必须引用放宽后的阈值** |
+| **A+ = `SKIP_TAIL` 与 `VERIFY_TAIL_MAX` 同步放宽到 0.16（推荐）** | ✅ **采纳**：两者必须**一起**改（一个管「跳过」、一个管「校验」）；`trim_one()` 的 `if` 保持原样 |
 
-**A+ 具体改动（`scripts/trim_audio_silence.py`，共 4 处）**：
+**最小必需改动（`scripts/trim_audio_silence.py`）**：
 
 ```python
-# 1) 阈值统一放宽到 0.16（覆盖 CI 最坏 0.142 + 18ms 余量）
-SKIP_TAIL = 0.16            # 原 0.12
-VERIFY_TAIL_MAX = 0.16      # 原 0.12
+# 1) 两个阈值同步放宽到 0.16（覆盖 CI 最坏 0.142 + 18ms 余量）
+SKIP_TAIL = 0.16            # 原 0.12 —— 既有跳过 if 用的就是它，改值即生效
+VERIFY_TAIL_MAX = 0.16      # 原 0.12 —— --verify 的上限
 
-# 2) trim_one() 幂等跳过改用「已达标即跳过」（引用放宽后的阈值）
-# 原：if head <= SKIP_HEAD and tail <= SKIP_TAIL:
-if head <= VERIFY_HEAD_MAX and tail <= VERIFY_TAIL_MAX:
-    return ("skip", total, total)
-
-# 3) 数量
+# 2) 数量
 EXPECTED_MP3_COUNT = 78     # 原 41
 
-# 4) DEFAULT_BASELINE_TOTAL=94.14 改为「非阻塞历史基线」：
-#    仅用于 --verify 打印「节省秒数」，不参与 PASS/FAIL；在文档字符串与汇总输出
-#    注明「41 文件时代历史值，素材重生成后可用 --baseline-total 覆盖」。
+# 3) DEFAULT_BASELINE_TOTAL=94.14 改为「非阻塞历史基线」：
+#    数值可不改；在文档字符串与 --verify 汇总输出注明「41 文件时代历史值，
+#    仅供估算展示，78 素材可用 --baseline-total 覆盖，不影响 VERIFY 判定」。
+#
+# ❌ 不需要（也不要）新增/改写：
+#    if head <= SKIP_HEAD and tail <= SKIP_TAIL: return ("skip", total, total)
+# 该 if 已存在；把 SKIP_HEAD 换成 VERIFY_HEAD_MAX 只是可选语义统一
+# （head 实测 0.000s，无实际影响），当前实现未采用，也不要求采用。
 ```
 
-**保持不动（受保护）**：`TAIL_PAD=0.08`、`HEAD_PAD=0.02`、`SILENCE_DETECT=-45dB:d=0.05`、`SKIP_HEAD=0.05`、`VERIFY_HEAD_MAX=0.06`、`measure()` / `trim_one()` 裁剪主体 / `run_trim` / `run_verify` 判定结构。
+**保持不动（受保护）**：`TAIL_PAD=0.08`、`HEAD_PAD=0.02`、`SILENCE_DETECT=-45dB:d=0.05`、`SKIP_HEAD=0.05`、`VERIFY_HEAD_MAX=0.06`、`trim_one()` 的跳过 `if` 与裁剪主体、`measure()`、`run_trim` / `run_verify` 判定结构。
+
+**已验证（`debug/verify_trim_minimal.py`，对照 `old` 0.12 vs `current` 0.16，`if` 均不动）**：
+```
+old      trim=True verify=True | CI 偏移素材全部 skip(字节不变): False | 原始长静音仍被裁剪: True
+current  trim=True verify=True | CI 偏移素材全部 skip(字节不变): True  | 原始长静音仍被裁剪: True
+VERIFY_OK 最小修法有效：只放宽 SKIP_TAIL/VERIFY_TAIL_MAX 到 0.16，trim_one() 的既有跳过 if 无需改动
+```
+> **当前仓库状态**：工程师已按此最小修法落地并提交（`dd9224d` / `5f077cd`，commit message 含「TAIL_PAD 恢复 0.08 / SKIP_TAIL 与 VERIFY_TAIL_MAX 放宽 0.16」）；实测当前值为 `EXPECTED_MP3_COUNT=78`、`SKIP_TAIL=VERIFY_TAIL_MAX=0.16`、`SKIP_HEAD=0.05`、`VERIFY_HEAD_MAX=0.06`、`HEAD_PAD=0.02`、`TAIL_PAD=0.08`，跳过 `if` 保持原样 ✅。
 
 **为什么安全**：
 - CI 上 24 个场景语音 tail 0.126~0.142 ≤0.16 → `skip`，**字节不变** ✅；
@@ -253,7 +274,7 @@ EXPECTED_MP3_COUNT = 78     # 原 41
 | # | 相对路径 | 类型 | 任务 | 改动说明 |
 |---|---|---|---|---|
 | 1 | `scripts/gen_number_audio.py` | 修改 | T01 | `RATE="+0%"`、`PITCH="+0Hz"`；`VOICE_WRONG`→`VOICE_CORRECT_IS=VOICE_NUM`；`JOBS` 17→**54**；`SCENE_VOICE.say_correct_is` 同步；`gen_one/verify/merge_manifest/clean_stale` **逻辑不动**；文档字符串（17→54、0~9999→0~99999、声线、rate/pitch）更新 |
-| 2 | `scripts/trim_audio_silence.py` | 修改 | **T01（P0 阻塞）** | **§1.8 A+ 修法**：`SKIP_TAIL`/`VERIFY_TAIL_MAX` → `0.16`；`trim_one()` 幂等跳过改用「已达标即跳过」；`EXPECTED_MP3_COUNT: 41→78`；`DEFAULT_BASELINE_TOTAL` 改非阻塞历史基线说明；注释 24+17→24+54。**`TAIL_PAD/HEAD_PAD/SILENCE_DETECT/SKIP_HEAD/VERIFY_HEAD_MAX` 与裁剪算法一律不动** |
+| 2 | `scripts/trim_audio_silence.py` | 修改（**T01 已落地** `5f077cd`） | **T01（P0 阻塞）** | **§1.8 A+ 最小修法**：`SKIP_TAIL`/`VERIFY_TAIL_MAX` → `0.16`（**两者必须同步改**）；`EXPECTED_MP3_COUNT: 41→78`；`DEFAULT_BASELINE_TOTAL` 改非阻塞历史基线说明；注释 24+17→24+54。**`trim_one()` 既有的跳过 `if` 不新增、不改写**（`SKIP_TAIL` 改值后自动生效）；**`TAIL_PAD/HEAD_PAD/SILENCE_DETECT/SKIP_HEAD/VERIFY_HEAD_MAX` 与裁剪算法一律不动** |
 | 3 | `.github/workflows/gen-audio.yml` | 修改 | T01 | 注释 41→78；确认 `force=true` 的 `rm -f audio/num_*.mp3 audio/say_*.mp3` 覆盖全部 54 个（**不改通配符**）；步骤顺序 Generate → Trim → Trim `--verify` → `gen_number_audio.py --verify` 不变；artifact / `audio-assets` 提交逻辑不变 |
 | 4 | `audio/manifest.json` | CI 生成 | T01(契约)/T02(产物) | `merge_manifest()` 写 `voices.say_correct_is=Xiaoxiao`、`rate="+0%"`、`pitch="+0Hz"`、`lines.num`/`files.num`=51 条；**9 个原有场景（含 `wrong`）保持原值**；不手改 |
 | 5 | `audio/*.mp3` | CI 生成 | T02 | **37 新增 + 17 force 重生成 = 54 个** `num_*`/`say_*`；24 个场景语音**字节不变**（A+ skip 保证）；合计 **78** |
@@ -651,9 +672,11 @@ sequenceDiagram
 
 ## 5. Anything UNCLEAR / 待明确事项（需主理人或用户拍板）
 
+> **状态更新（PRD v1.5 定稿）**：原第 1 项「Q10 硬兜底 `12000→15000`」已由主理人**拍板并落地**（`WRONG_VOICE_HARD_LIMIT_MS=15000`），移出待拍板清单 → **剩余待拍板 3 项（下表 2~4）+ 其余提示性事项**。下表第 1 行保留作为决策依据与回归要求的记录。
+
 | # | 事项 | 架构推荐 | 影响 |
 |---|---|---|---|
-| **1** | **Q10 硬兜底 `12000 → 15000`** | **仍推荐本轮直接上调**。按「无 JS 气口 + 4~5 段」重算，最坏句总链路 12.5~13.4s（原 14.6s），仍略超 12000ms；上调对正常「播完+1s」零影响，覆盖到语音串 12250ms。R17 真机复测照做 | 若坚持「先复测」，T05 把该实测列为 **P0 阻塞项**，判定公式 `1750+语音串+1000>硬兜底`；命中则改 `index.html` 并**重跑 T04 三条命令** |
+| **1**（已关闭） | **Q10 硬兜底 `12000 → 15000`** | ✅ **已拍板 / 已落地**（`index.html` 现为 `15000`）。决策依据：按「无 JS 气口 + 4~5 段」重算，最坏句总链路 12.5~13.4s（原 14.6s），仍略超 12000ms；上调对正常「播完+1s」零影响，覆盖到语音串 12250ms | R17 真机复测仍做；若实测 `1750+语音串+1000>15000`（语音串 >12250ms）再评审，调整须**重跑 T04 三条命令** |
 | **2** | **Q1 声线范围边界** | **接受** `wrong_*(Xiaoyi)` → `correctIs(Xiaoxiao)` 跳变（相隔 1750ms 的独立前句，PRD 明确 24 场景不重生成） | 若盲听差评集中在此，属下轮范围（需重生成 `wrong_*`，突破「24 场景不动」） |
 | **3** | **CI 触发时机 + 真实验证（硬串行）** | ① T01 的脚本改动（含 A+ 修法）必须已进入 `workflow_dispatch` 检出的 ref（当前 `main`，`origin` = `git@github.com:qtjay/math-adventure.git`）；② **修完后必须先跑一次 `force=true` 真实验证**（workflow id `442652726`，历史成功 run `47609311041`，产物 push `audio-assets` 远端 sha `432f07af`），确认 runner 能调通微软 TTS 生成 54 个素材且 CI 全绿；③ 主理人 git 取回；④ **之后才允许工程师改 JS** | 触发/取回由主理人负责（本地 edge-tts 不通）；工程师不调 TTS |
 | **4** | **R1 口径澄清**：Q3「固定 90ms」是「固定下限 ≥90ms」还是「恰好 90ms」 | **按「固定下限 ≥90ms、不分级」设计**（素材实测随 ffmpeg 版本 80~142ms 波动，PRD R6 明确「尾部 80ms padding，现有 trim 已满足」） | 若要求严格恰好 90ms，只能回到 JS 定时器或改 `TAIL_PAD`，都会拖慢节奏 / 破坏 R6 → **不推荐** |
@@ -694,14 +717,16 @@ sequenceDiagram
 - **依赖**：无
 - **内容**：
   1. `gen_number_audio.py`：`RATE="+0%"`、`PITCH="+0Hz"`、`VOICE_CORRECT_IS=VOICE_NUM`、`JOBS` 按 §3.5 扩到 **54 条**、文档字符串更新；`gen_one/verify/merge_manifest` 逻辑不动。
-  2. **`trim_audio_silence.py` A+ 修法（§1.8.3，P0 阻塞）**：`SKIP_TAIL`/`VERIFY_TAIL_MAX` → `0.16`；`trim_one()` 幂等跳过改 `head<=VERIFY_HEAD_MAX and tail<=VERIFY_TAIL_MAX`；`EXPECTED_MP3_COUNT: 41→78`；`DEFAULT_BASELINE_TOTAL` 改非阻塞历史基线说明；注释 24+17→24+54。**`TAIL_PAD=0.08`/`HEAD_PAD=0.02` 等受保护常量一律不动**。
+  2. **`trim_audio_silence.py` A+ 最小修法（§1.8.3，P0 阻塞）**：`SKIP_TAIL`/`VERIFY_TAIL_MAX` **两个常量同步** → `0.16`；`EXPECTED_MP3_COUNT: 41→78`；`DEFAULT_BASELINE_TOTAL` 改非阻塞历史基线说明；注释 24+17→24+54。**`trim_one()` 既有的跳过 `if head<=SKIP_HEAD and tail<=SKIP_TAIL` 不新增、不改写**（`SKIP_TAIL` 改值后自动生效，见 §1.8.3）；**`TAIL_PAD=0.08`/`HEAD_PAD=0.02` 等受保护常量一律不动**。
+     > 现状（架构侧只读观察）：T01 已由工程师落地并提交 `dd9224d` / `5f077cd`；当前 `JOBS=54`、`RATE="+0%"`、`PITCH="+0Hz"`、`VOICE_CORRECT_IS` 已就位，trim 各常量与跳过 `if` 均符合本节口径。**T02 素材已取回**：`audio/` 78 个 mp3，`manifest` 为 `rate=+0%` / `pitch=+0Hz` / `voices.say_correct_is=Xiaoxiao` / `voices.wrong=Xiaoyi` / `files.num=51`，根目录 `trim --verify` 已 `VERIFY_OK`。`index.html`（T03）与 `sw.js`（T04）、`apk/www/audio/`（41 个，待 T04 同步）尚未改动，符合串行链 → **T03 可开始**。
   3. `gen-audio.yml`：注释 41→78；**确认** `force=true` 的 `rm -f audio/num_*.mp3 audio/say_*.mp3` 已覆盖全部 54 个新素材（oracle 已验证，不改通配符）；步骤顺序不变。
   4. **关键前置**：把改动**推送/合入 `workflow_dispatch` 所检出的 ref**（当前 `main`）。
 - **验收点**：
   - `python -m py_compile scripts/gen_number_audio.py scripts/trim_audio_silence.py` 通过；
   - `JOBS` = **54**（51 num + 3 say），文件名/台词与 §3.5 表逐项一致、无重名、全 `num_`/`say_` 前缀；`RATE=="+0%" && PITCH=="+0Hz" && SCENE_VOICE.say_correct_is=="zh-CN-XiaoxiaoNeural"`，脚本不写 `voices.wrong`；
-  - `EXPECTED_MP3_COUNT==78`、`SKIP_TAIL==VERIFY_TAIL_MAX==0.16`、`TAIL_PAD==0.08`、`HEAD_PAD==0.02`；
-  - **本地复现/修法验证**：`python scripts/trim_audio_silence.py --verify` → `VERIFY_OK`（当前 41 个已裁剪素材）；`python debug/verify_trim_idempotency.py` → `VERIFY_OK 修法有效`（3 个 CI 偏移素材 skip + 字节不变，1 个原始长静音素材正常裁剪）；
+  - `EXPECTED_MP3_COUNT==78`、`SKIP_TAIL==VERIFY_TAIL_MAX==0.16`、`TAIL_PAD==0.08`、`HEAD_PAD==0.02`；`trim_one()` 的 `if head<=SKIP_HEAD and tail<=SKIP_TAIL` **保持原样**（不新增重复跳过逻辑）；
+  - **修法验证（T01 阶段，不依赖素材数量）**：`python debug/verify_trim_idempotency.py` → `VERIFY_OK 修法有效`；`python debug/verify_trim_minimal.py` → `VERIFY_OK 最小修法有效`（两脚本均在临时副本上覆盖 `EXPECTED_MP3_COUNT`，因此 41 或 78 个素材都能跑）。
+    > ⚠️ **不要在 T01 阶段用根目录 `python scripts/trim_audio_silence.py --verify` 做验收**：`EXPECTED_MP3_COUNT` 已改为 78，而素材尚未取回时根目录只有 41 个 mp3，会报「mp3 数量不符」而失败。该命令的 `VERIFY_OK` 应在 **T02 取回 78 个素材后**验证（当前已通过：`共 78 个文件 … VERIFY_OK`）。
   - 主理人确认改动已进入 CI ref。
 - **并行性**：3 个脚本改动彼此可并行编码；`debug/verify_assets.py`、`debug/verify_prosody_units.py`、`debug/measure_gap.py`、`debug/ab_listening.md` 可在等待 CI 期间提前编写。
 
@@ -726,7 +751,7 @@ sequenceDiagram
   1. `NUMBER_VOICE` 按 §3.2 全量替换；
   2. `numberToSyllables` → `numberToProsodyUnits` + `_readBelow10000`（§3.3）；
   3. `answerVoiceFiles` 按 §3.4 换函数名并保持降级契约；
-  4. `WRONG_VOICE_HARD_LIMIT_MS` 按 §5 事项 1 拍板结果处理（推荐 `15000`）；
+  4. `WRONG_VOICE_HARD_LIMIT_MS` → **`15000`**（主理人已拍板，当前 `index.html` 已落地）；
   5. 注释更新（声线 / rate / pitch / 0~99999 / `answerDigits` 契约 / **R1 气口来自素材 TAIL_PAD**）；
   6. **R14 家长端文案**（`index.html:2854` 追加 §8 第 12 条）；
   7. `APP_VERSION` **不动**。
@@ -773,7 +798,7 @@ sequenceDiagram
 3. **manifest 写入边界**：`merge_manifest()` **只覆盖 `SCENE_VOICE` 的 4 个 key**；`verify()` 强制 9 个原有场景存在 → `voices.wrong` 保持 Xiaoyi。**任何人不得手改 `audio/manifest.json`**（CI 产物）。
 4. **声线边界（Q1）**：拼接句内部统一 Xiaoxiao / `+0%` / `+0Hz`；24 个场景语音（含 `wrong_*`）不动；`wrong → correctIs` 相隔 1750ms 的声线跳变本轮接受。
 5. **★ R1 气口约定（v1.3.1 改判）**：**气口由素材层 `TAIL_PAD=0.08`（+`HEAD_PAD=0.02`）提供，`speakSequence` 播放链路零改动**。禁止在 JS 插 `setTimeout` 气口、禁止任何波形淡变 / crossfade / overlap-add / Web Audio（R2）。**`TAIL_PAD` / `HEAD_PAD` 为受保护常量，不得调小**（否则 R1 失效）。验收用离线顺序拼接波形（§1.3.4），区分「素材内气口」与「WebView 解码开销」。
-6. **★ trim 幂等约定（v1.3.1 新增）**：`SKIP_TAIL == VERIFY_TAIL_MAX == 0.16`，`trim_one()` 用「已达标即跳过」；`TAIL_PAD=0.08` / `HEAD_PAD=0.02` / `SILENCE_DETECT` / `SKIP_HEAD` / `VERIFY_HEAD_MAX` 不动；`DEFAULT_BASELINE_TOTAL=94.14` 仅作汇总打印、**不参与 PASS/FAIL**（素材重生成后可用 `--baseline-total` 覆盖）。
+6. **★ trim 幂等约定（v1.3.2 精确化）**：**只把 `SKIP_TAIL` 与 `VERIFY_TAIL_MAX` 两个常量同步放宽到 0.16**；`trim_one()` 既有的 `if head<=SKIP_HEAD and tail<=SKIP_TAIL: return ("skip",...)` **不新增、不改写**（`SKIP_TAIL` 改值即自动生效）；`TAIL_PAD=0.08` / `HEAD_PAD=0.02` / `SILENCE_DETECT` / `SKIP_HEAD=0.05` / `VERIFY_HEAD_MAX=0.06` 不动；`DEFAULT_BASELINE_TOTAL=94.14` 仅作汇总打印、**不参与 PASS/FAIL**（素材重生成后可用 `--baseline-total` 覆盖）。**禁止只放宽 `VERIFY_TAIL_MAX`**（`SKIP_TAIL` 仍 0.12 会让 24 场景语音被二次裁剪）。
 7. **降级契约**：`answerVoiceFiles` 返回 `string[]`（`audio/` 相对文件名）或 `[]`；`[]` = 整句静默 + `wrongHoldMs(q)` 位数兜底停留切题；UI 绿色答案始终显示。
 8. **四份产物同步顺序（缺一不可）**：`index.html`（唯一手改源）→ 改 `sw.js` → `python scripts/make_trial.py` → `python scripts/make_preview.py` → `node apk/scripts/sync-web.js`（自动清空 `apk/www/` 并全量复制 6 个根文件 + `audio/` 下所有 `mp3|json`）。**三条生成命令必须齐跑**；`trial.html` / `map-preview.html` / `apk/www/*` **一律不得手改**。
 9. **SW 缓存**：`sw.js` `CACHE` `math-adventure-v4` → **`math-adventure-v5`**（`activate` 删除所有非 v5 缓存，确保旧 mp3 不被命中）；`SHELL` 与 fetch 策略不变。
@@ -851,6 +876,15 @@ VERIFY_OK 全部读法规则与命名清单通过
         run_verify -> VERIFY_OK
 VERIFY_OK 修法有效
 ```
-结论：**A+（幂等跳过 + 阈值 0.16）既保住 24 场景语音字节不变，又让新素材正常裁剪、`--verify` 通过**；单独放宽阈值（C）或单独加跳过但沿用 0.12（A）都不完备。
+结论：**A+ = `SKIP_TAIL` 与 `VERIFY_TAIL_MAX` 两个阈值同步放宽到 0.16** —— 既保住 24 场景语音字节不变，又让新素材正常裁剪、`--verify` 通过；单独放宽 `VERIFY_TAIL_MAX`（C）或沿用 `SKIP_TAIL=0.12`（A）都不完备。
 
-**D. 产品代码零改动**：`git status` 仅 `?? docs/`（新增文档），未修改任何产品文件。
+**C2. 最小修法对照（`debug/verify_trim_minimal.py`，`trim_one()` 的跳过 `if` 两版均不动）**
+
+```
+old     (SKIP_TAIL=VERIFY_TAIL_MAX=0.12) : CI 偏移素材全部 skip(字节不变)=False | 原始长静音仍被裁剪=True
+current (SKIP_TAIL=VERIFY_TAIL_MAX=0.16) : CI 偏移素材全部 skip(字节不变)=True  | 原始长静音仍被裁剪=True | VERIFY_OK
+VERIFY_OK 最小修法有效：只放宽 SKIP_TAIL/VERIFY_TAIL_MAX 到 0.16，trim_one() 的既有跳过 if 无需改动
+```
+→ 这直接回答 PM v1.3 的第 3 点：**不需要新增/重复实现跳过逻辑**；`SKIP_TAIL` 是既有 `if` 的阈值，改常量值即生效。当前仓库已按此最小修法落地（`5f077cd`）。
+
+**D. 代码改动归属**：架构师本人**未修改任何产品代码**，仅产出 `docs/` 三份文档与 `debug/` 只读验证脚本。工程师已按 T01 提交脚本层 `dd9224d` / `5f077cd`；主理人已从 `audio-assets` 取回 78 个素材（工作区可见 `audio/` 的 staged 变更）；`index.html`（T03）、四份产物与 `sw.js`（T04）尚未改动，符合串行链。
