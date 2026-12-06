@@ -151,6 +151,11 @@ input[type=range]{width:100%;accent-color:var(--brand);height:32px}
 .q-kp{margin-bottom:12px}
 .q-expr{font-size:clamp(34px,9vw,56px);font-weight:900;letter-spacing:2px;line-height:1.25;margin:6px 0 18px;word-break:break-all}
 .q-expr .blank{display:inline-block;min-width:74px;border-bottom:4px solid var(--brand);color:var(--brand);padding:0 4px}
+/* 选定答案后把数字填进问号位置：答对变绿 / 答错变红加删除线，右侧紧邻绿色正确答案 */
+.q-expr .blank.filled{white-space:nowrap}
+.q-expr .blank.ok-ans{border-bottom-color:var(--green);color:var(--green)}
+.q-expr .blank.wrong-ans{border-bottom-color:var(--red);color:var(--red);text-decoration:line-through;text-decoration-thickness:3px}
+.q-expr .correct-ans{display:inline-block;margin-left:12px;color:var(--green);font-weight:900;font-size:.56em;letter-spacing:0;white-space:nowrap;vertical-align:middle}
 .answer-input{
   width:170px;height:66px;border:3px solid var(--brand);border-radius:16px;text-align:center;
   font-size:32px;font-weight:900;outline:none;background:var(--brand-l);color:var(--ink);margin:0 auto;display:block
@@ -1061,6 +1066,57 @@ var AUDIO_MAP={
 /* 说明：只保留实际被调用的场景。signin（签到功能已删）、travel_next/travel_done（无调用点）、
    city（世界城市无专属 mp3，speak("city") 统一回退 travel_arrive）均已移除。 */
 
+/* ---------- 数字语音拼接素材（edge-tts 生成，见 scripts/gen_number_audio.py） ----------
+   与 AUDIO_MAP 分开维护：AUDIO_MAP 是整句场景语音，这里是可拼接的音节/提示句。
+   全部为打包进 APK 的本地 mp3，应用内不发起任何网络请求。
+   num_*.mp3 用 zh-CN-XiaoxiaoNeural；say_correct_is_1.mp3 用 zh-CN-XiaoyiNeural（答错安抚），
+   say_half_1 / say_ten_1 用 zh-CN-XiaoxiaoNeural；统一 rate=+15%、pitch=+10Hz。 */
+var NUMBER_VOICE={
+  digits:["num_0.mp3","num_1.mp3","num_2.mp3","num_3.mp3","num_4.mp3",
+          "num_5.mp3","num_6.mp3","num_7.mp3","num_8.mp3","num_9.mp3"],
+  ten:"num_10.mp3",hundred:"num_100.mp3",thousand:"num_1000.mp3",
+  yu:"num_yu.mp3",correctIs:"say_correct_is_1.mp3",
+  half:"say_half_1.mp3",tenLeft:"say_ten_1.mp3"
+};
+
+/* 纯函数：把 0~9999 的整数转成中文读法对应的音节 mp3 文件名数组。
+   规则：10 读「十」不读「一十」；11 读「十一」；中间缺位补「零」；末尾零不读。
+   超出 [0,9999] 或非法值返回空数组（调用方据此跳过整句，不播半句）。 */
+function numberToSyllables(n){
+  var v=Number(n);
+  if(!isFinite(v))return [];
+  v=Math.floor(v);
+  if(v<0||v>9999||v!==Number(n))return [];
+  var d=NUMBER_VOICE.digits;
+  if(v===0)return [d[0]];
+  var units=["",NUMBER_VOICE.ten,NUMBER_VOICE.hundred,NUMBER_VOICE.thousand];
+  var out=[],zeroPending=false,sawDigit=false;
+  for(var pos=3;pos>=0;pos--){
+    var digit=Math.floor(v/Math.pow(10,pos))%10;
+    if(digit===0){
+      if(sawDigit)zeroPending=true;
+      continue;
+    }
+    if(zeroPending&&out.length){out.push(d[0]);}
+    zeroPending=false;
+    /* 只有最高位是十位且为 1 时省略「一」：10/11~19 读「十/十一…」，110 读「一百一十」 */
+    if(!(pos===1&&digit===1&&!sawDigit))out.push(d[digit]);
+    if(units[pos])out.push(units[pos]);
+    sawDigit=true;
+  }
+  return out;
+}
+/* 组装「正确答案是 XXX」的语音序列；答案/余数超出 9999 时返回空数组（整句不播） */
+function answerVoiceFiles(q){
+  var ans=numberToSyllables(q&&q.ans);
+  if(!ans.length)return [];
+  var rem=q.remainder?numberToSyllables(q.remainder):[];
+  if(q.remainder&&!rem.length)return [];
+  var files=[NUMBER_VOICE.correctIs].concat(ans);
+  if(q.remainder)files=files.concat([NUMBER_VOICE.yu],rem);
+  return files;
+}
+
 /* ---------- 默认状态 ---------- */
 function today(){var d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
 function pad(n){return n<10?"0"+n:""+n}
@@ -1682,6 +1738,9 @@ function _warmVoice(){
    - 避免重复：随机选句时避开上一次播放的文件
    - 静默兜底：mp3 加载/播放失败时不再回退机械式系统 TTS，直接静默 */
 var _lastVoiceFn="",_lastVoiceTs=0,_voiceGap=900;
+/* 拼接语音独立通道：不复用 _voiceEl() 单例，也不受 _voiceGap 900ms 限制。
+   queue 里的任务串行执行；每个任务用 new Audio() 逐个 onended 推进。 */
+var _seqState={queue:[],current:null,running:false,hadTask:false,token:0,audio:null,timer:null,guard:null};
 function speak(scene,extra){
   if(!S.profile.voice)return;
   var fn=null;
@@ -1700,6 +1759,8 @@ function speak(scene,extra){
   if(!fn)return; /* 无对应音频：静默，不再用机械 TTS */
   var now=Date.now();
   if(now-_lastVoiceTs<_voiceGap)return; /* 防叠加：短时间内不重复触发 */
+  /* 拼接队列正在出声时，本次场景语音不叠加（也不打断队列），避免双声道 */
+  if(_seqState.running&&_seqState.audio)return;
   _lastVoiceFn=fn;_lastVoiceTs=now;
   var el=_voiceEl();
   if(!el)return;
@@ -1713,6 +1774,132 @@ function speak(scene,extra){
 }
 /* 保留空壳函数兼容旧调用；系统 TTS 已彻底移除 */
 function _speakFallback(){}
+
+/* ---------- 拼接语音队列（数字读音 / 额外提示句） ----------
+   与 speak() 完全解耦：独立 new Audio() 通道、独立串行队列、自带超时兜底。
+   - 尊重 S.profile.voice：关闭时 0 次播放
+   - jsdom / 无 Audio / 播放异常环境静默失败，不抛异常
+   - 多个 speakSequence 调用按调用顺序排队，不会互相打断
+   - 起播前暂停 _voiceEl()，避免与整句场景语音叠成双声道 */
+function _seqFinish(task){
+  if(!task||task.done)return;
+  task.done=true;
+  if(typeof task.onDone==="function"){try{task.onDone()}catch(e){}}
+}
+function _seqAbortCurrent(){
+  var st=_seqState;
+  st.token++;                       /* 使在途回调全部失效 */
+  try{if(st.timer)clearTimeout(st.timer)}catch(e){}
+  try{if(st.guard)clearTimeout(st.guard)}catch(e){}
+  st.timer=null;st.guard=null;
+  var a=st.audio;st.audio=null;
+  if(a){try{a.onended=null;a.onerror=null;a.pause()}catch(e){}}
+}
+/* 主动终止队列（切页/退出练习时可选调用），并回吐未完成任务的回调 */
+function stopSequence(){
+  var st=_seqState;
+  _seqAbortCurrent();
+  var cur=st.current;st.current=null;
+  var q=st.queue.splice(0);
+  st.running=false;st.hadTask=false;
+  _seqFinish(cur);
+  for(var i=0;i<q.length;i++)_seqFinish(q[i]);
+}
+/* files: 本地 mp3 文件名数组（相对 audio/）；delay: 延迟起播毫秒；onDone: 队列结束回调 */
+function speakSequence(files,delay,onDone){
+  var task={files:[],delay:0,onDone:onDone,done:false};
+  try{
+    if(!S.profile||!S.profile.voice){_seqFinish(task);return}
+    var src=files||[];
+    for(var i=0;i<src.length;i++){if(typeof src[i]==="string"&&src[i])task.files.push(src[i])}
+    task.delay=Math.max(0,Number(delay)||0);
+    if(!task.files.length||typeof Audio!=="function"){_seqFinish(task);return}
+    _seqState.queue.push(task);
+    _seqPump();
+  }catch(e){_seqFinish(task)}
+}
+function _seqPump(){
+  var st=_seqState;
+  if(st.running)return;
+  var task=st.queue.shift();
+  if(!task)return;
+  st.running=true;st.current=task;
+  /* 排队中的后续任务不再叠加长延迟（前一个任务已经等过答题语音），只留 250ms 自然间隙 */
+  var effDelay=st.hadTask?Math.min(task.delay,250):task.delay;
+  st.hadTask=true;
+  var myToken=++st.token;
+  var list=task.files,idx=0;
+  var finished=function(){
+    if(myToken!==st.token)return;
+    st.running=false;st.current=null;
+    _seqFinish(task);
+    _seqPump();
+  };
+  var playNext=function(){
+    if(myToken!==st.token)return;
+    if(idx>=list.length){finished();return}
+    var a=null;
+    try{a=new Audio()}catch(e){a=null}
+    if(!a){finished();return}
+    st.audio=a;
+    var advanced=false;
+    var advance=function(){
+      if(advanced)return;advanced=true;
+      try{if(st.guard){clearTimeout(st.guard)}}catch(e){}
+      st.guard=null;
+      if(st.audio===a)st.audio=null;
+      try{a.onended=null;a.onerror=null}catch(e){}
+      playNext();
+    };
+    try{
+      a.preload="auto";a.onended=advance;a.onerror=advance;
+      a.src="audio/"+list[idx++];a.volume=1;
+      /* 无音频环境下 onended 永远不触发：5s 兜底推进，保证队列不死 */
+      try{if(st.guard)clearTimeout(st.guard)}catch(e){}
+      st.guard=setTimeout(advance,5000);
+      var pr=a.play();
+      if(pr&&typeof pr.catch==="function")pr.catch(advance);
+    }catch(e){advance()}
+  };
+  var kick=function(){
+    if(myToken!==st.token)return;
+    st.timer=null;
+    try{var v=_voiceEl();if(v)v.pause()}catch(e){}
+    playNext();
+  };
+  try{st.timer=setTimeout(kick,effDelay)}catch(e){kick()}
+}
+/* 「正确答案是 XXX」：等整句安抚语音（现有 wrong_*.mp3 约 2.3~2.4s）播完再起播，
+   允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 9999 整句跳过。 */
+var CORRECT_ANSWER_VOICE_DELAY=2500;
+function speakCorrectAnswer(q){
+  try{
+    if(!S.profile||!S.profile.voice)return;
+    var files=answerVoiceFiles(q);
+    if(!files.length)return;
+    speakSequence(files,CORRECT_ANSWER_VOICE_DELAY);
+  }catch(e){}
+}
+/* ---------- 做题进度提示（每轮只各触发一次） ----------
+   用模块级变量记录本轮状态，不改 SESSION / startSession 结构。
+   done = s.index（切题后已 ++，即已完成题数）。 */
+var _hintSession=null,_hintHalf=false,_hintTen=false;
+/* 答题句（correct_*.mp3 / wrong_*.mp3）约 2.3~2.4s，等它播完再播进度提示，避免叠加 */
+var PROGRESS_VOICE_DELAY=2500;
+function maybeProgressVoice(s){
+  try{
+    if(!S.profile||!S.profile.voice)return;   /* 尊重语音开关：关闭时完全不触发提示 */
+    if(!s||s.finished||!s.questions||!s.questions.length)return;
+    if(_hintSession!==s){_hintSession=s;_hintHalf=false;_hintTen=false}
+    var total=s.questions.length,done=s.index;
+    var extra=[];
+    /* 已做完一半（>= 总数一半） */
+    if(!_hintHalf&&total>=2&&done>=Math.ceil(total/2)){_hintHalf=true;extra.push(NUMBER_VOICE.half)}
+    /* 还剩 10 道：总题数至少 10，且发生在做题过程中，不在开局播 */
+    if(!_hintTen&&total>=10&&done>0&&(total-done)===10){_hintTen=true;extra.push(NUMBER_VOICE.tenLeft)}
+    if(extra.length)speakSequence(extra,PROGRESS_VOICE_DELAY);
+  }catch(e){}
+}
 
 /* ---------- 出题引擎 ---------- */
 function hasCarry(a,b){return (a%10)+(b%10)>=10}
@@ -2879,6 +3066,24 @@ function renderQuestion(){
     /* 不自动 focus，避免移动端弹出系统软键盘遮挡自定义大按钮键盘 */
   }
 }
+/* 把选定答案填进 q-expr 的问号位置：
+   答对 -> 绿色；答错 -> 红色删除线，并在其右侧紧邻插入绿色正确答案。
+   选择题与填空题共用（.blank 由 renderQuestion 统一渲染）。 */
+function fillAnswerInBlank(q,shown,correct){
+  try{
+    var blank=document.querySelector(".q-expr .blank");
+    if(!blank)return;
+    blank.classList.add("filled");
+    blank.classList.add(correct?"ok-ans":"wrong-ans");
+    blank.textContent=shown;
+    if(!correct){
+      var ok=document.createElement("span");
+      ok.className="correct-ans";
+      ok.textContent="✓ "+answerText(q);
+      if(blank.parentNode)blank.parentNode.insertBefore(ok,blank.nextSibling);
+    }
+  }catch(e){}
+}
 function submitAnswer(choiceVal,btnEl){
   var s=SESSION;if(!s||s.finished||s.locked)return;
   var q=s.questions[s.index];
@@ -2888,6 +3093,8 @@ function submitAnswer(choiceVal,btnEl){
   s.locked=true;
   var userVal=parseInt(raw,10);
   var correct=!isNaN(userVal)&&userVal===q.ans;
+  /* 有余数题用户只填商：答对时把「商 余 余数」完整显示，答错时只显示用户填的商 */
+  var shown=isNaN(userVal)?String(raw):(correct&&q.remainder?answerText(q):String(userVal));
   var elapsed=Date.now()-s.qStart;
   var gained=0;
   if(correct){
@@ -2904,13 +3111,17 @@ function submitAnswer(choiceVal,btnEl){
     var fb=$("#feedback");if(fb){fb.className="feedback ok";fb.innerHTML="✅ 答对啦！"+(gained?" +"+gained+" 分":"")+(s.combo>=3?" · 🔥 "+s.combo+" 连击":"")}
     var inp2=$("#ansInput");if(inp2){inp2.classList.add("ok");inp2.value=raw}
     if(btnEl)btnEl.classList.add("ok");
+    fillAnswerInBlank(q,shown,true);
   }else{
     s.wrong++;s.combo=0;SFX.wrong();speak("wrong");
-    var fb2=$("#feedback");if(fb2){fb2.className="feedback no";fb2.innerHTML="❌ 正确答案是 <b>"+answerText(q)+"</b> · 已收进错题本"}
+    /* 表达式内已显示绿色正确答案，反馈区不再重复数字，避免刺眼 */
+    var fb2=$("#feedback");if(fb2){fb2.className="feedback no";fb2.innerHTML="❌ 已收进错题本，看看上面的正确答案吧"}
     var card2=$(".qcard");if(card2)card2.classList.add("shake");
     var inp3=$("#ansInput");if(inp3){inp3.classList.add("no")}
     if(btnEl)btnEl.classList.add("no");
     addMistake(q,raw,"计算错误");
+    fillAnswerInBlank(q,shown,false);
+    speakCorrectAnswer(q);   /* 另加「正确答案是 XXX」拼接语音 */
   }
   addRecord({ts:Date.now(),op:q.op,a:q.a,b:q.b,expr:q.expr||(q.a+" "+q.op+" "+q.b),ans:q.ans,correct:correct,points:gained,elapsed:elapsed,kp:q.kp});
   var p=S.profile;
@@ -2924,7 +3135,7 @@ function submitAnswer(choiceVal,btnEl){
   setTimeout(function(){
     if(!SESSION||SESSION.finished)return;
     s.locked=false;s.index++;
-    if(s.index>=s.questions.length){finishSession(false)}else{renderQuestion()}
+    if(s.index>=s.questions.length){finishSession(false)}else{renderQuestion();maybeProgressVoice(s)}
   },correct?650:1200);
 }
 function finishSession(timeout){
@@ -4128,7 +4339,7 @@ function handleAct(act,btn){
         +'<button class="btn primary block" data-act="quitYes">确认退出</button><button class="btn ghost block" style="margin-top:8px" data-act="closeModal">继续答题</button>');
       $("#modalHost").querySelectorAll("[data-act]").forEach(function(b){b.onclick=function(){handleAct(b.getAttribute("data-act"),b)}});
       break;
-    case "quitYes":clearInterval(timerHandle);SESSION=null;closeModal();go("home");break;
+    case "quitYes":clearInterval(timerHandle);SESSION=null;stopSequence();closeModal();go("home");break;
     case "closeModal":closeModal();break;
     case "again":
       var last=S.lastCondition||condFromGrade(GRADES[0],20);

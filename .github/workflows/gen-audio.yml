@@ -1,0 +1,71 @@
+name: Generate Number Voice Audio
+
+# 一次性 / 手动触发：在 GitHub Actions runner 上用 edge-tts 生成数字音节与进度提示 mp3，
+# 产物作为 artifact 上传，由主理人下载后放回 audio/ 统一发版。
+# 独立的 workflow_dispatch 工作流，不改动 Build & Release APK 的任何发布链路。
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制重新生成（先删除 num_*/say_* 素材）'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  gen:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install edge-tts
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install edge-tts
+          python -c "import edge_tts; print('edge_tts', edge_tts.__version__ if hasattr(edge_tts, '__version__') else 'ok')"
+
+      - name: Clean旧素材（仅 force=true）
+        if: ${{ inputs.force == 'true' }}
+        run: |
+          set -euo pipefail
+          rm -f audio/num_*.mp3 audio/say_*.mp3
+          echo "已清除旧 num_*/say_* 素材"
+
+      - name: Generate number audio
+        run: |
+          set -euo pipefail
+          python scripts/gen_number_audio.py
+
+      - name: Verify & list
+        run: |
+          set -euo pipefail
+          python scripts/gen_number_audio.py --verify
+          ls -lh audio/num_*.mp3 audio/say_*.mp3
+          echo "### 生成结果" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh audio/num_*.mp3 audio/say_*.mp3 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audio artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: number-audio
+          path: |
+            audio/num_*.mp3
+            audio/say_*.mp3
+            audio/manifest.json
+          if-no-files-found: error
+          retention-days: 30
