@@ -1740,7 +1740,7 @@ function _warmVoice(){
 var _lastVoiceFn="",_lastVoiceTs=0,_voiceGap=900;
 /* 拼接语音独立通道：不复用 _voiceEl() 单例，也不受 _voiceGap 900ms 限制。
    queue 里的任务串行执行；每个任务用 new Audio() 逐个 onended 推进。 */
-var _seqState={queue:[],current:null,running:false,hadTask:false,token:0,audio:null,timer:null,guard:null};
+var _seqState={queue:[],current:null,running:false,lastEndTs:0,token:0,audio:null,timer:null,guard:null};
 function speak(scene,extra){
   if(!S.profile.voice)return;
   var fn=null;
@@ -1801,7 +1801,7 @@ function stopSequence(){
   _seqAbortCurrent();
   var cur=st.current;st.current=null;
   var q=st.queue.splice(0);
-  st.running=false;st.hadTask=false;
+  st.running=false;st.lastEndTs=0;
   _seqFinish(cur);
   for(var i=0;i<q.length;i++)_seqFinish(q[i]);
 }
@@ -1824,14 +1824,15 @@ function _seqPump(){
   var task=st.queue.shift();
   if(!task)return;
   st.running=true;st.current=task;
-  /* 排队中的后续任务不再叠加长延迟（前一个任务已经等过答题语音），只留 250ms 自然间隙 */
-  var effDelay=st.hadTask?Math.min(task.delay,250):task.delay;
-  st.hadTask=true;
+  /* 只有「紧接上一个拼接任务结束」的同批排队任务才压缩延迟（前一个任务已等过答题语音）；
+     跨题独立调用必须保留各自完整 delay。曾用的 hadTask 布尔标志一轮内从不重置，
+     导致第 2 题起 delay 全被压到 250ms、kick() 提前 pause 掐断整句 wrong/correct 语音。 */
+  var effDelay=(st.lastEndTs&&(Date.now()-st.lastEndTs)<600)?Math.min(task.delay,250):task.delay;
   var myToken=++st.token;
   var list=task.files,idx=0;
   var finished=function(){
     if(myToken!==st.token)return;
-    st.running=false;st.current=null;
+    st.running=false;st.current=null;st.lastEndTs=Date.now();
     _seqFinish(task);
     _seqPump();
   };
@@ -1869,9 +1870,25 @@ function _seqPump(){
   };
   try{st.timer=setTimeout(kick,effDelay)}catch(e){kick()}
 }
-/* 「正确答案是 XXX」：等整句安抚语音（现有 wrong_*.mp3 约 2.3~2.4s）播完再起播，
+/* 「正确答案是 XXX」：等整句安抚语音播完再起播。首尾静音裁剪后 wrong_*.mp3
+   整句最长 1.63s，留约 120ms 解码/播放启动余量，故等 1750ms 起播；
    允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 9999 整句跳过。 */
-var CORRECT_ANSWER_VOICE_DELAY=2500;
+var CORRECT_ANSWER_VOICE_DELAY=1750;
+/* 答错停留：至少 WRONG_HOLD_MS，让孩子看清红色删除线的错误答案 + 绿色正确答案，
+   并尽量听完「正确答案是 XXX」拼接语音。裁剪后提示句约 0.91s、单音节约 0.33~0.44s；
+   numberToSyllables(0~9999) 最多 7 个音节，带余数最多 15 个，故按实际文件数估算，
+   并封顶 WRONG_HOLD_MAX 避免大数答案拖慢节奏（超长语音仍允许跨题播完）。 */
+var WRONG_HOLD_MS=3200;
+var WRONG_HOLD_MAX=5200;
+var VOICE_TIP_MS=910,VOICE_SYLLABLE_MS=430;
+function wrongHoldMs(q){
+  if(!S.profile||!S.profile.voice)return WRONG_HOLD_MS;
+  var n=0;
+  try{var f=answerVoiceFiles(q);n=f?f.length:0}catch(e){n=0}
+  if(!n)return WRONG_HOLD_MS;
+  var est=CORRECT_ANSWER_VOICE_DELAY+VOICE_TIP_MS+Math.max(0,n-1)*VOICE_SYLLABLE_MS+300;
+  return Math.max(WRONG_HOLD_MS,Math.min(WRONG_HOLD_MAX,est));
+}
 function speakCorrectAnswer(q){
   try{
     if(!S.profile||!S.profile.voice)return;
@@ -1884,8 +1901,9 @@ function speakCorrectAnswer(q){
    用模块级变量记录本轮状态，不改 SESSION / startSession 结构。
    done = s.index（切题后已 ++，即已完成题数）。 */
 var _hintSession=null,_hintHalf=false,_hintTen=false;
-/* 答题句（correct_*.mp3 / wrong_*.mp3）约 2.3~2.4s，等它播完再播进度提示，避免叠加 */
-var PROGRESS_VOICE_DELAY=2500;
+/* 首尾静音裁剪后 correct_*.mp3 / wrong_*.mp3 整句最长约 2.2s；但答对切题本身
+   已有 650ms，故等 1900ms 后再起播进度提示，避免与答题句叠加。 */
+var PROGRESS_VOICE_DELAY=1900;
 function maybeProgressVoice(s){
   try{
     if(!S.profile||!S.profile.voice)return;   /* 尊重语音开关：关闭时完全不触发提示 */
@@ -3136,7 +3154,7 @@ function submitAnswer(choiceVal,btnEl){
     if(!SESSION||SESSION.finished)return;
     s.locked=false;s.index++;
     if(s.index>=s.questions.length){finishSession(false)}else{renderQuestion();maybeProgressVoice(s)}
-  },correct?650:1200);
+  },correct?650:wrongHoldMs(q));
 }
 function finishSession(timeout){
   var s=SESSION;if(!s||s.finished)return;

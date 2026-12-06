@@ -49,6 +49,18 @@ jobs:
           set -euo pipefail
           python scripts/gen_number_audio.py
 
+      # edge-tts 生成的 mp3 首尾带较长静音（实测合计约 42s 空白），
+      # 会让 JS 的 speakSequence 数字拼接提示拖沓。runner 自带 ffmpeg，直接裁剪。
+      - name: Trim leading/trailing silence
+        run: |
+          set -euo pipefail
+          # runner 自带 ffmpeg；若镜像变更导致缺失则显式安装，避免脚本 FATAL 中断
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          python scripts/trim_audio_silence.py
+          python scripts/trim_audio_silence.py --verify
+
       - name: Verify & list
         run: |
           set -euo pipefail
@@ -63,10 +75,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: number-audio
-          path: |
-            audio/num_*.mp3
-            audio/say_*.mp3
-            audio/manifest.json
+          # 裁剪会改动全部 41 个 mp3（含 24 个原有场景语音），artifact 需完整收录
+          path: audio/
           if-no-files-found: error
           retention-days: 30
 
@@ -78,7 +88,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B audio-assets
-          git add -f audio/num_*.mp3 audio/say_*.mp3 audio/manifest.json
+          # 裁剪会改动全部 41 个 mp3（含原有场景语音），需整目录提交
+          git add -f audio/
           if git diff --cached --quiet; then
             echo "::notice::音频产物无变化，跳过提交"
             exit 0
