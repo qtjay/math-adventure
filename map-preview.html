@@ -1880,11 +1880,17 @@ var CORRECT_ANSWER_VOICE_DELAY=1750;
              越多 → 语音自然越长 → 停留自然越长，无需用公式预估语音时长。
    兜底路径：语音关闭 / 素材缺失 / 无 Audio 时，按答案位数线性停留，
              每多一位 +WRONG_DIGIT_BONUS_MS(0.5s)，1 位数不加。
-   硬上限  ：WRONG_HOLD_MAX(8000ms)，防语音队列异常不回调导致永不切题。 */
+   硬上限  ：WRONG_VOICE_HARD_LIMIT_MS(12000ms)，仅在语音队列异常不回调时兜底防卡死；
+             WRONG_HOLD_MAX(8000ms) 只用于语音不可用时的位数兜底停留封顶。 */
 var WRONG_HOLD_MS=3200;                 /* 兜底停留基数（1 位答案） */
 var WRONG_VOICE_TAIL_MS=1000;          /* 语音播完后额外等待 1 秒再切题 */
 var WRONG_DIGIT_BONUS_MS=500;          /* 兜底停留：答案每多一位 +0.5s */
-var WRONG_HOLD_MAX=8000;               /* 兜底停留 / 硬兜底切题的统一上限 */
+var WRONG_HOLD_MAX=8000;               /* 仅「语音不可用」时位数兜底停留的封顶 */
+/* 硬兜底与上面的兜底停留封顶必须拆开：真机实测 4 位答案(7 音节/8 段)拼接语音
+   约 7.63s，播完再等 1s ≈ 8.63s；若硬兜底也用 8000ms 会在语音播完前抢跑切题，
+   把最后一段尾巴切掉。放宽到 12000ms 保证「播完 +1s」正常路径不被截断，
+   同时仍能在 onDone 永不回调时兜底防卡死（绝对上限 12s）。 */
+var WRONG_VOICE_HARD_LIMIT_MS=12000;
 /* 正确答案的十进制位数：ans 位数 + 余数位数（如「1499 余 3」视为 5 位）。
    答案保证是 0~9999 的非负整数；q / ans 异常时返回 1（即 0 加成）。 */
 function answerDigits(q){
@@ -1924,17 +1930,20 @@ function speakCorrectAnswer(q,onDone){
 /* 答错后的切题调度（三保险，advanced 标志保证只切一次）：
    a) 语音入队成功 → onDone（真实播完）后再等 1s 切题；
    b) 语音不可用   → 按 wrongHoldMs(q) 位数兜底停留后切题；
-   c) 同时挂一个 WRONG_HOLD_MAX 硬兜底，任何异常下最多 8s 必切题。
+   c) 同时挂一个 WRONG_VOICE_HARD_LIMIT_MS(12000ms) 硬兜底，仅在 onDone
+      永不回调的异常下兜底防卡死；正常「播完 +1s」路径早于它触发。
    退出练习时 stopSequence 会回吐 onDone，由 advance 体内的 SESSION 守卫挡住。 */
 function scheduleWrongAdvance(q,advance){
   var advanced=false,hardTimer=null;
   var doAdvance=function(){
     if(advanced)return;advanced=true;
-    /* 语音正常播完走 a) 路径时清掉硬兜底，避免每答错一题都残留 8s 空转定时器 */
+    /* 语音正常播完走 a) 路径时清掉硬兜底，避免每答错一题都残留空转定时器 */
     if(hardTimer){clearTimeout(hardTimer);hardTimer=null}
     advance();
   };
-  hardTimer=setTimeout(doAdvance,WRONG_HOLD_MAX);   /* c) 硬兜底：永不卡死 */
+  /* c) 硬兜底：仅在 onDone 永不回调时兜底防卡死；正常「播完 +1s」路径
+     必须早于它触发，否则会截断语音尾巴。 */
+  hardTimer=setTimeout(doAdvance,WRONG_VOICE_HARD_LIMIT_MS);
   var returned=false,syncDone=false;
   var onDone=function(){
     /* speakSequence 在语音关闭/素材缺失/无 Audio 时会「同步」回吐 onDone；
@@ -3216,7 +3225,8 @@ function submitAnswer(choiceVal,btnEl){
     if(s.index>=s.questions.length){finishSession(false)}else{renderQuestion();maybeProgressVoice(s)}
   };
   /* 答对：沿用 650ms 不变；答错：跟着语音真实播完 +1s 再切题，
-     语音不可用时按位数每多一位 +0.5s 兜底停留，另有 8000ms 硬上限防卡死。 */
+     语音不可用时按位数每多一位 +0.5s 兜底停留（封顶 8000ms），
+     另有 12000ms 硬兜底仅在语音队列异常不回调时防卡死。 */
   if(correct){setTimeout(advance,650)}else{scheduleWrongAdvance(q,advance)}
 }
 function finishSession(timeout){
