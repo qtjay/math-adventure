@@ -1874,28 +1874,83 @@ function _seqPump(){
    整句最长 1.63s，留约 120ms 解码/播放启动余量，故等 1750ms 起播；
    允许跨题播完，切题 setTimeout 不打断独立 Audio 通道；超过 9999 整句跳过。 */
 var CORRECT_ANSWER_VOICE_DELAY=1750;
-/* 答错停留：至少 WRONG_HOLD_MS，让孩子看清红色删除线的错误答案 + 绿色正确答案，
-   并尽量听完「正确答案是 XXX」拼接语音。裁剪后提示句约 0.91s、单音节约 0.33~0.44s；
-   numberToSyllables(0~9999) 最多 7 个音节，带余数最多 15 个，故按实际文件数估算，
-   并封顶 WRONG_HOLD_MAX 避免大数答案拖慢节奏（超长语音仍允许跨题播完）。 */
-var WRONG_HOLD_MS=3200;
-var WRONG_HOLD_MAX=5200;
-var VOICE_TIP_MS=910,VOICE_SYLLABLE_MS=430;
-function wrongHoldMs(q){
-  if(!S.profile||!S.profile.voice)return WRONG_HOLD_MS;
-  var n=0;
-  try{var f=answerVoiceFiles(q);n=f?f.length:0}catch(e){n=0}
-  if(!n)return WRONG_HOLD_MS;
-  var est=CORRECT_ANSWER_VOICE_DELAY+VOICE_TIP_MS+Math.max(0,n-1)*VOICE_SYLLABLE_MS+300;
-  return Math.max(WRONG_HOLD_MS,Math.min(WRONG_HOLD_MAX,est));
-}
-function speakCorrectAnswer(q){
+/* ---------- 答错切题时机：跟着语音真实播完走 ----------
+   正常路径：等「正确答案是 XXX」拼接语音整段（起播延迟 + 所有音节串行）真实播完，
+             再额外等 WRONG_VOICE_TAIL_MS(1s) 才切下一题。数字位数越多 → 拼接音节
+             越多 → 语音自然越长 → 停留自然越长，无需用公式预估语音时长。
+   兜底路径：语音关闭 / 素材缺失 / 无 Audio 时，按答案位数线性停留，
+             每多一位 +WRONG_DIGIT_BONUS_MS(0.5s)，1 位数不加。
+   硬上限  ：WRONG_HOLD_MAX(8000ms)，防语音队列异常不回调导致永不切题。 */
+var WRONG_HOLD_MS=3200;                 /* 兜底停留基数（1 位答案） */
+var WRONG_VOICE_TAIL_MS=1000;          /* 语音播完后额外等待 1 秒再切题 */
+var WRONG_DIGIT_BONUS_MS=500;          /* 兜底停留：答案每多一位 +0.5s */
+var WRONG_HOLD_MAX=8000;               /* 兜底停留 / 硬兜底切题的统一上限 */
+/* 正确答案的十进制位数：ans 位数 + 余数位数（如「1499 余 3」视为 5 位）。
+   答案保证是 0~9999 的非负整数；q / ans 异常时返回 1（即 0 加成）。 */
+function answerDigits(q){
   try{
-    if(!S.profile||!S.profile.voice)return;
+    if(!q||q.ans===undefined||q.ans===null)return 1;
+    var main=String(q.ans);
+    if(!/^[0-9]+$/.test(main))return 1;
+    var digits=main.length;
+    if(q.remainder){
+      var rem=String(q.remainder);
+      if(/^[0-9]+$/.test(rem))digits+=rem.length;
+    }
+    return digits>0?digits:1;
+  }catch(e){return 1}
+}
+/* 兜底停留（仅语音不可用时生效）：基数 + (位数-1)*0.5s，封顶 8000ms。
+   不再依赖语音音节数估算；也不因语音开关退化，关闭时同样按位数加时。 */
+function wrongHoldMs(q){
+  var hold=WRONG_HOLD_MS+Math.max(0,answerDigits(q)-1)*WRONG_DIGIT_BONUS_MS;
+  return Math.max(WRONG_HOLD_MS,Math.min(WRONG_HOLD_MAX,hold));
+}
+/* 播放「正确答案是 XXX」拼接语音。
+   onDone：整段（起播延迟 + 所有音节串行）播完后的回调；
+   返回 true=确实入队了拼接语音；false=语音关闭/素材缺失/无 Audio。
+   语音不可用时直接短路、不调 speakSequence，避免其同步回吐 onDone 误触发
+   「播完 +1s」路径；该场景改由 scheduleWrongAdvance 的位数兜底停留接管。 */
+function speakCorrectAnswer(q,onDone){
+  try{
+    if(!S.profile||!S.profile.voice)return false;
     var files=answerVoiceFiles(q);
-    if(!files.length)return;
-    speakSequence(files,CORRECT_ANSWER_VOICE_DELAY);
-  }catch(e){}
+    if(!files||!files.length)return false;
+    if(typeof Audio!=="function")return false;
+    speakSequence(files,CORRECT_ANSWER_VOICE_DELAY,onDone);
+    return true;
+  }catch(e){return false}
+}
+/* 答错后的切题调度（三保险，advanced 标志保证只切一次）：
+   a) 语音入队成功 → onDone（真实播完）后再等 1s 切题；
+   b) 语音不可用   → 按 wrongHoldMs(q) 位数兜底停留后切题；
+   c) 同时挂一个 WRONG_HOLD_MAX 硬兜底，任何异常下最多 8s 必切题。
+   退出练习时 stopSequence 会回吐 onDone，由 advance 体内的 SESSION 守卫挡住。 */
+function scheduleWrongAdvance(q,advance){
+  var advanced=false,hardTimer=null;
+  var doAdvance=function(){
+    if(advanced)return;advanced=true;
+    /* 语音正常播完走 a) 路径时清掉硬兜底，避免每答错一题都残留 8s 空转定时器 */
+    if(hardTimer){clearTimeout(hardTimer);hardTimer=null}
+    advance();
+  };
+  hardTimer=setTimeout(doAdvance,WRONG_HOLD_MAX);   /* c) 硬兜底：永不卡死 */
+  var returned=false,syncDone=false;
+  var onDone=function(){
+    /* speakSequence 在语音关闭/素材缺失/无 Audio 时会「同步」回吐 onDone；
+       此时 speakCorrectAnswer 尚未返回，先记下、返回后再按 played 分支处理，
+       绝不能误当成「语音已播完」只等 1s 就切题。 */
+    if(!returned){syncDone=true;return}
+    setTimeout(doAdvance,WRONG_VOICE_TAIL_MS);   /* a) 真实播完 +1s */
+  };
+  var played=speakCorrectAnswer(q,onDone);
+  returned=true;
+  if(played){
+    /* 极少数同步回吐但仍入队的异常：按「播完 +1s」处理，避免空等硬上限 */
+    if(syncDone)setTimeout(doAdvance,WRONG_VOICE_TAIL_MS);
+  }else{
+    setTimeout(doAdvance,wrongHoldMs(q));        /* b) 位数每多一位 +0.5s */
+  }
 }
 /* ---------- 做题进度提示（每轮只各触发一次） ----------
    用模块级变量记录本轮状态，不改 SESSION / startSession 结构。
@@ -3139,7 +3194,8 @@ function submitAnswer(choiceVal,btnEl){
     if(btnEl)btnEl.classList.add("no");
     addMistake(q,raw,"计算错误");
     fillAnswerInBlank(q,shown,false);
-    speakCorrectAnswer(q);   /* 另加「正确答案是 XXX」拼接语音 */
+    /* 「正确答案是 XXX」拼接语音改由末尾 scheduleWrongAdvance 统一调度：
+       等语音真实播完 +1s 才切题，此处不重复入队。 */
   }
   addRecord({ts:Date.now(),op:q.op,a:q.a,b:q.b,expr:q.expr||(q.a+" "+q.op+" "+q.b),ans:q.ans,correct:correct,points:gained,elapsed:elapsed,kp:q.kp});
   var p=S.profile;
@@ -3150,11 +3206,18 @@ function submitAnswer(choiceVal,btnEl){
   if(correct){p.stars++;p.starsEarnedTotal++;p.todayStars=(p.todayStars||0)+1}
   save();updateHeader();checkDailyTasks();
   checkDailyPrizeGrants();   /* 答对加星后：当日星星达标即自动生成每日奖品待领取记录 */
-  setTimeout(function(){
-    if(!SESSION||SESSION.finished)return;
+  /* 切题动作：保持原有 SESSION 守卫（退出练习时 stopSequence 回吐 onDone 也不会误切）。 */
+  var advance=function(){
+    /* SESSION!==s：退出练习后 8s 内重开新一轮时，本轮的语音长尾/硬兜底定时器
+       仍会触发；若只判断 !SESSION 会放行并对新 SESSION 误调 renderQuestion /
+       finishSession，把刚开的一轮直接结算。用身份校验把旧轮定时器彻底挡住。 */
+    if(!SESSION||SESSION.finished||SESSION!==s)return;
     s.locked=false;s.index++;
     if(s.index>=s.questions.length){finishSession(false)}else{renderQuestion();maybeProgressVoice(s)}
-  },correct?650:wrongHoldMs(q));
+  };
+  /* 答对：沿用 650ms 不变；答错：跟着语音真实播完 +1s 再切题，
+     语音不可用时按位数每多一位 +0.5s 兜底停留，另有 8000ms 硬上限防卡死。 */
+  if(correct){setTimeout(advance,650)}else{scheduleWrongAdvance(q,advance)}
 }
 function finishSession(timeout){
   var s=SESSION;if(!s||s.finished)return;
