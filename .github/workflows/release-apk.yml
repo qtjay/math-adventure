@@ -268,12 +268,38 @@ jobs:
         run: |
           chmod +x ./gradlew
           set +e
+          # GitHub 共享 runner 出口 IP 会被 Maven Central 长时间限流(429)，仅指数退避重试
+          # 曾出现连续 5 轮(~10 分钟)全部 429。这里注入 Gradle init script，把 Maven Central
+          # 依赖重定向到阿里云 public 镜像（与官方仓库内容一致、对 runner 出口不限流），
+          # google()/Android 依赖仍走 dl.google.com 不受影响。init script 不改工程文件、不改 APK。
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/init.gradle" <<'GRADLE_INIT'
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories {
+              maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+              maven { url 'https://maven.aliyun.com/repository/public' }
+              gradlePluginPortal()
+              google()
+            }
+            settings.dependencyResolutionManagement.repositories {
+              maven { url 'https://maven.aliyun.com/repository/public' }
+              google()
+              mavenCentral()
+            }
+          }
+          allprojects {
+            repositories {
+              maven { url 'https://maven.aliyun.com/repository/public' }
+              google()
+              mavenCentral()
+            }
+          }
+          GRADLE_INIT
+          echo "::notice::已注入 Gradle 阿里云镜像 init script：$HOME/.gradle/init.gradle"
           # Capacitor 模板未配置 lint 基线，release 构建常因 lintVital 告警升级为错误而中断；
           # 纯 WebView 壳无需 lint，显式 -x 排除（Gradle 对不存在的 task 会忽略 -x，不报错）。
-          # GitHub 共享 runner 出口 IP 偶发被 Maven Central 限流(429 Too Many Requests)，
-          # 单次失败即重跑整个 job 是无效重试（每次都全量重新下载依赖，仍撞限流）。
-          # 改为同一 runner 内指数退避重试：已成功下载的依赖留在 Gradle 缓存，逐轮只补拉剩余项，
-          # 限流窗口过去后即可凑齐。仅当日志命中 429 特征才重试，其它错误首轮即退出不掩盖真实问题。
+          # 同一 runner 内指数退避重试：已成功下载的依赖留在 Gradle 缓存，逐轮只补拉剩余项。
+          # 仅当日志命中 429 特征才重试，其它错误首轮即退出不掩盖真实问题。
           rc=1
           for attempt in 1 2 3 4 5; do
             echo "::notice::assembleRelease 第 $attempt/5 次尝试"
