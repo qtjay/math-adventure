@@ -12,7 +12,8 @@
     "num": "zh-CN-XiaoxiaoNeural",
     "say_correct_is": "zh-CN-XiaoxiaoNeural",
     "say_half": "zh-CN-XiaoxiaoNeural",
-    "say_ten": "zh-CN-XiaoxiaoNeural"
+    "say_ten": "zh-CN-XiaoxiaoNeural",
+    "say_result": "zh-CN-XiaoxiaoNeural"
   },
   "lines": {
     "correct": [
@@ -118,6 +119,12 @@
     ],
     "say_ten": [
       "还剩十道题，冲刺啦！"
+    ],
+    "say_result": [
+      "本轮得分",
+      "分",
+      "获得",
+      "颗星星"
     ]
   },
   "files": {
@@ -224,6 +231,12 @@
     ],
     "say_ten": [
       "say_ten_1.mp3"
+    ],
+    "say_result": [
+      "say_result_score_1.mp3",
+      "say_result_unit_1.mp3",
+      "say_result_stars_1.mp3",
+      "say_result_starunit_1.mp3"
     ]
   },
   "rate": "+0%",
