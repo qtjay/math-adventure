@@ -1,0 +1,79 @@
+%% 算术大冒险 · 自定义出题增量 —— 类图（增量专属，不覆盖基线 class-diagram.mermaid）
+classDiagram
+    class Plan {
+        +string id
+        +string name
+        +Cond cond
+        +number createdAt
+        +number updatedAt
+    }
+    class Cond {
+        +string type "normal|custom"
+        +string[] expressions
+        +number count
+        +string qtype
+        +object[] ranges
+        +object[] opSlots
+        +number difficulty
+    }
+    class Question {
+        +string op
+        +number a
+        +number b
+        +number ans
+        +number remainder
+        +number[] terms
+        +string[] ops
+        +number termCount
+        +string expr
+        +string qtype
+        +string kp
+        +number difficulty
+        +string _mistakeKey
+    }
+    class CustomQuizPure {
+        <<module window.__customQuiz>>
+        +normalizeExprLine(raw) string
+        +tokenizeExpr(norm) ParseResult
+        +evalLeftToRight(terms, ops) EvalResult
+        +parseCustomExpression(line, lineNo) ParseResult
+        +validateCustomLines(text) ValidateResult
+        +genCustomQuestions(cond) Question[]
+    }
+    class ParseResult {
+        +boolean ok
+        +string expr
+        +Question q
+        +string error
+        +number[] terms
+        +string[] ops
+    }
+    class EvalResult {
+        +boolean ok
+        +number ans
+        +number remainder
+        +string error
+    }
+    class ValidateResult {
+        +boolean ok
+        +Question[] questions
+        +string[] expressions
+        +string[] errors
+        +number count
+    }
+    class Session {
+        +string mode
+        +Cond cond
+        +Question[] questions
+        +number index
+        +number correct
+        +object result
+    }
+    Plan "1" *-- "1" Cond : 含
+    Cond "1" --> "0..*" Question : genCustomQuestions 重建
+    CustomQuizPure ..> ParseResult : 产出
+    CustomQuizPure ..> EvalResult : 产出
+    CustomQuizPure ..> ValidateResult : 产出
+    CustomQuizPure ..> Question : 组装
+    Session "1" *-- "0..*" Question : 按序持有
+    Session "1" --> "1" Cond : startSession 输入

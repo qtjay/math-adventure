@@ -2401,6 +2401,124 @@ function genQuestions(cond,count){
   for(var i=all.length-1;i>0;i--){var j=rnd(0,i),t=all[i];all[i]=all[j];all[j]=t}
   return all;
 }
+/* ---------- 自定义出题：解析求值纯函数组（严格从左到右，无优先级、无括号） ----------
+   纯函数只读参数、无 DOM / 全局状态依赖，挂到 window.__customQuiz 供 jsdom 单测。 */
+var CUSTOM_MAX_NUM=99999;
+var CUSTOM_MAX_LINES=50;
+var CUSTOM_ILLEGAL_MSG="只能输入数字和 + - × ÷（也支持 * / x），答案由系统自动计算，不要填等号和结果";
+var CUSTOM_ENDS_MSG="算式要以数字开头和结尾，如 12+8";
+var CUSTOM_CONSEC_MSG="不能连续写运算符，如 12++3";
+var CUSTOM_NEG_MSG="从左到右算会出现负数（如 5-8），不适合小朋友，请调整顺序";
+var CUSTOM_DIV0_MSG="除数不能为 0";
+var CUSTOM_MIDDIV_MSG="除不尽的除法只能放在最后一步，如 100÷8";
+var CUSTOM_NUM_RANGE_MSG="数字最大 99999，请改小";
+var CUSTOM_RESULT_RANGE_MSG="结果超过 99999，无法语音播报，请改小数字";
+/* 删除空白 → 全角数字转半角 → 运算符归一化；不做合法性判断 */
+function normalizeExprLine(raw){
+  var s=String(raw==null?"":raw);
+  s=s.replace(/[\s\u3000]+/g,"");
+  s=s.replace(/[０-９]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)-0xFEE0)});
+  s=s.replace(/[xX×＊*]/g,"×").replace(/[／/÷]/g,"÷").replace(/[－—–]/g,"-").replace(/＋/g,"+");
+  return s;
+}
+/* 词法切分：严格 num (op num)+；错误返回裸文案，由 parseCustomExpression 加行号 */
+function tokenizeExpr(norm){
+  var s=String(norm==null?"":norm),terms=[],ops=[],buf="",expectNum=true,i,ch;
+  function flush(){
+    if(buf==="")return false;
+    var n=parseInt(buf,10);
+    if(!Number.isInteger(n)||n>CUSTOM_MAX_NUM)return false;
+    terms.push(n);buf="";return true;
+  }
+  if(!s)return {ok:false,terms:terms,ops:ops,error:CUSTOM_ENDS_MSG};
+  for(i=0;i<s.length;i++){
+    ch=s.charAt(i);
+    if(ch>="0"&&ch<="9"){buf+=ch;expectNum=false;continue}
+    if(ch==="+"||ch==="-"||ch==="×"||ch==="÷"){
+      if(expectNum){
+        return {ok:false,terms:terms,ops:ops,error:(!terms.length&&!ops.length)?CUSTOM_ENDS_MSG:CUSTOM_CONSEC_MSG};
+      }
+      if(!flush())return {ok:false,terms:terms,ops:ops,error:CUSTOM_NUM_RANGE_MSG};
+      ops.push(ch);expectNum=true;continue;
+    }
+    return {ok:false,terms:terms,ops:ops,error:CUSTOM_ILLEGAL_MSG};
+  }
+  if(expectNum)return {ok:false,terms:terms,ops:ops,error:CUSTOM_ENDS_MSG};
+  if(!flush())return {ok:false,terms:terms,ops:ops,error:CUSTOM_NUM_RANGE_MSG};
+  if(!ops.length)return {ok:false,terms:terms,ops:ops,error:CUSTOM_ENDS_MSG};
+  return {ok:true,terms:terms,ops:ops,error:""};
+}
+/* 严格从左到右累算；余数只允许出现在末步除法 */
+function evalLeftToRight(terms,ops){
+  var t=Array.isArray(terms)?terms.slice():[],o=Array.isArray(ops)?ops.slice():[];
+  if(t.length<2||o.length!==t.length-1)return {ok:false,ans:0,remainder:0,error:CUSTOM_ENDS_MSG};
+  var acc=t[0],rem=0,i,b;
+  for(i=0;i<o.length;i++){
+    b=t[i+1];
+    if(o[i]==="+")acc=acc+b;
+    else if(o[i]==="-")acc=acc-b;
+    else if(o[i]==="×")acc=acc*b;
+    else if(o[i]==="÷"){
+      if(b===0)return {ok:false,ans:0,remainder:0,error:CUSTOM_DIV0_MSG};
+      if(acc%b===0)acc=acc/b;
+      else{
+        if(i!==o.length-1)return {ok:false,ans:0,remainder:0,error:CUSTOM_MIDDIV_MSG};
+        rem=acc%b;acc=Math.floor(acc/b);
+      }
+    }
+    if(acc<0)return {ok:false,ans:0,remainder:0,error:CUSTOM_NEG_MSG};
+    if(!Number.isInteger(acc)||acc>CUSTOM_MAX_NUM)return {ok:false,ans:0,remainder:0,error:CUSTOM_RESULT_RANGE_MSG};
+  }
+  return {ok:true,ans:acc,remainder:rem,error:""};
+}
+/* 单行完整解析 → 题对象（字段严格对齐 genChain 返回值，下游零改动） */
+function parseCustomExpression(line,lineNo){
+  var n=Number.isInteger(lineNo)&&lineNo>0?lineNo:1,prefix="第"+n+"行：";
+  var norm=normalizeExprLine(line);
+  if(!norm)return {ok:false,expr:"",q:null,error:prefix+CUSTOM_ENDS_MSG};
+  var tk=tokenizeExpr(norm);
+  if(!tk.ok)return {ok:false,expr:"",q:null,error:prefix+tk.error};
+  var ev=evalLeftToRight(tk.terms,tk.ops);
+  if(!ev.ok)return {ok:false,expr:"",q:null,error:prefix+ev.error};
+  var expr=chainExpr(tk.terms,tk.ops);
+  var q={op:tk.ops[0],a:tk.terms[0],b:tk.terms[1],ans:ev.ans,remainder:ev.remainder||0,
+    terms:tk.terms.slice(),ops:tk.ops.slice(),termCount:tk.terms.length,expr:expr,
+    qtype:"input",kp:"自定义算式",difficulty:1,hasCarry:false,hasBorrow:false,
+    _mistakeKey:"custom|"+expr};
+  return {ok:true,expr:expr,q:q,error:""};
+}
+/* 批量校验：空行忽略；一次性汇总全部错误行；题量上限 50 */
+function validateCustomLines(text){
+  var raw=String(text==null?"":text),effective=[],questions=[],expressions=[],errors=[];
+  raw.split(/\r\n|\r|\n/).forEach(function(line,idx){
+    if(!String(line).replace(/[\s\u3000]/g,""))return;
+    effective.push({line:line,no:idx+1});
+  });
+  if(!effective.length)return {ok:false,questions:[],expressions:[],errors:["请至少输入一行算式"],count:0};
+  if(effective.length>CUSTOM_MAX_LINES)errors.push("最多 50 题，当前 "+effective.length+" 题，请删减后再保存");
+  effective.forEach(function(item){
+    var r=parseCustomExpression(item.line,item.no);
+    if(r.ok){questions.push(r.q);expressions.push(r.expr)}
+    else errors.push(r.error);
+  });
+  return {ok:errors.length===0,questions:questions,expressions:expressions,errors:errors,count:effective.length};
+}
+/* 运行时按 expressions 顺序重建题对象：固定序、不掺错题、不洗牌 */
+function genCustomQuestions(cond){
+  var list=[],exps=(cond&&Array.isArray(cond.expressions))?cond.expressions:[];
+  exps.forEach(function(e,i){
+    var r=parseCustomExpression(e,i+1);
+    if(r.ok)list.push(r.q);
+  });
+  return list;
+}
+/* QA 单测入口：仅暴露纯函数，不暴露 UI / 状态 */
+window.__customQuiz={
+  normalizeExprLine:normalizeExprLine,tokenizeExpr:tokenizeExpr,evalLeftToRight:evalLeftToRight,
+  parseCustomExpression:parseCustomExpression,validateCustomLines:validateCustomLines,
+  genCustomQuestions:genCustomQuestions,chainExpr:chainExpr,
+  CUSTOM_MAX_NUM:CUSTOM_MAX_NUM,CUSTOM_MAX_LINES:CUSTOM_MAX_LINES
+};
 function makeOptions(q){
   var set={},arr=[q.ans];set[q.ans]=1;
   var spread=Math.max(2,Math.round(Math.abs(q.ans)*.25)+2);
@@ -2482,7 +2600,8 @@ function addRecord(rec){
   save();
 }
 function addMistake(q,userAns,reason){
-  var k=q.op+"|"+q.a+"|"+q.b;
+  /* 自定义多步题用完整表达式做 key，避免 12+8×3 与 12+8-3 都落成 +|12|8 被合并 */
+  var k=q._mistakeKey||(q.op+"|"+q.a+"|"+q.b);
   var m=null;
   for(var i=0;i<S.mistakes.length;i++)if(S.mistakes[i].key===k){m=S.mistakes[i];break}
   if(!m){
@@ -2643,11 +2762,14 @@ function startSession(cond,mode,mistakes){
   if(mode==="review"){
     qs=mistakes.map(function(m){return {op:m.op,a:m.a,b:m.b,ans:m.ans,remainder:m.remainder,difficulty:m.difficulty,qtype:"input",kp:m.kp,expr:m.expr||(m.a+" "+m.op+" "+m.b),_m:m}});
   }else{
-    qs=genQuestions(cond,cond.count||20);
+    /* 自定义方案：按录入顺序重建题对象；解析异常返回空数组时回退普通出题，绝不出 0 题。
+       普通出题分支与复习分支保持原样。 */
+    var customQs=cond.type==="custom"?genCustomQuestions(cond):null;
+    qs=(customQs&&customQs.length)?customQs:genQuestions(cond,cond.count||20);
   }
   SESSION={
     mode:mode||"normal",cond:cond,questions:qs,index:0,score:0,combo:0,maxCombo:0,
-    correct:0,wrong:0,startAt:Date.now(),answers:[],timeLimit:mode==="review"?0:(cond.timeLimit||0),
+    correct:0,wrong:0,startAt:Date.now(),answers:[],timeLimit:mode==="review"?0:(cond.type==="custom"?0:(cond.timeLimit||0)),
     deadline:0,qStart:0,finished:false,newAch:[]
   };
   SESSION.deadline=SESSION.timeLimit?Date.now()+SESSION.timeLimit*1000:0;
@@ -2851,10 +2973,18 @@ VIEWS_setup=function(opts){
   var hideDailyGoal=!!(opts&&opts.hideDailyGoal);
   var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   var n=c.termCount===3?3:2;
+  /* 自定义出题：模式状态由 window._cType 决定（首次渲染回落到 cond.type） */
+  var isCustom=window._cType==="custom";
+  var customDraft=(typeof window._customDraft==="string")?window._customDraft
+    :(c.type==="custom"?(Array.isArray(c.expressions)?c.expressions:[]).join("\n"):"");
+  var draftInfo=validateCustomLines(customDraft);
   /* 第28期：编辑态只在渲染时从模块级变量读取，天然跨 rerenderSetupPage() 整页重绘存活。 */
   var ep=editingPlan(),isEditing=!!ep;
   var h="";
   h+='<div class="sec-title">🎯 出题设置 <span class="st-sub">设定题目范围与规则</span></div>';
+  h+='<div class="opts" id="modeOpts" style="margin-bottom:12px">'
+    +'<button class="opt'+(isCustom?"":" on")+'" data-mode="normal">📐 普通出题</button>'
+    +'<button class="opt'+(isCustom?" on":"")+'" data-mode="custom">🧮 自定义算式</button></div>';
   h+='<input type="hidden" id="cTermCount" value="'+n+'">';
   /* ===== 第17期：家长设置拆成两张独立卡片（每日目标 / 保存出题方案），视觉上明确分组 ===== */
   if(!hideDailyGoal)h+=dailyGoalCardHtml();
@@ -2863,14 +2993,25 @@ VIEWS_setup=function(opts){
     +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"><button class="btn sm blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
     +(isEditing?'<button class="btn sm ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
     +'</div>'
-    +'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
-    +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">'
+    +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由下方有效算式行数决定，最多 50 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
+      :'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
+       +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">')
     /* 编辑态隐藏「同时设为默认」复选框：更新只覆盖该方案，defaultPlanId 保持不变，避免语义混淆 */
     +(isEditing
       ?'<div class="tiny muted" style="margin:8px 0">'+(S.defaultPlanId===ep.id?'⭐ 该方案是当前默认方案，更新后首页「开始练习」直接套用新条件':'更新只覆盖这个方案，不改变默认方案设置')+'</div>'
       :'<label class="tiny muted" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="planDefault" style="width:auto"> ⭐ 同时设为默认方案</label>')
     +'<div class="tiny muted" data-default-tip style="margin-bottom:8px">'+defaultPlanTipHtml()+'</div>'
     +'<div id="planList">'+planListHtml()+"</div></div>";
+  /* 自定义出题卡：一行一题；题量由有效行数决定；复用方案管理区与底部开始按钮 */
+  if(isCustom){
+    h+='<div class="card" style="margin-top:14px"><div class="label">✏️ 自定义算式</div>'
+      +'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">一行输入一个算式，系统自动算答案；支持 + - × ÷（也支持 * / x），从左到右计算，如 12+8×3=60。</div>'
+      +'<textarea id="customExprs" rows="8" placeholder="35+48&#10;12+8×3&#10;100÷8" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:15px;line-height:1.6;resize:vertical">'+esc(customDraft)+'</textarea>'
+      +'<div class="tiny muted" style="margin-top:6px">示例：35+48（83） · 100÷8（12 余 4，填 12） · 9-3×2（12）</div>'
+      +'<div class="row wrap" style="gap:8px;align-items:center;margin-top:8px"><button class="btn sm blue" id="btnValidateCustom">🔍 校验算式</button><span class="tiny muted" id="customCount">共 '+draftInfo.count+' 题（最多 50）</span></div>'
+      +'<div id="customFeedback" class="tiny" style="margin-top:8px"></div></div>';
+  }
+  if(!isCustom){
   h+='<div class="cols"><div>';
   /* ===== 左列 1：题目结构（第15期：年级预设已移除，只保留运算数个数） ===== */
   h+='<div class="card"><div class="label">📚 题目结构</div>';
@@ -2920,12 +3061,52 @@ VIEWS_setup=function(opts){
     +[[0,"不限时"],[60,"1 分钟"],[180,"3 分钟"],[300,"5 分钟"],[600,"10 分钟"]].map(function(t){return '<button class="opt'+(c.timeLimit===t[0]?" on":"")+'" data-time="'+t[0]+'" style="font-size:12px">'+t[1]+"</button>"}).join("")+"</div></div>";
   /* 第17期：「趣味与鼓励」卡已移入家长后台「显示与声音」卡 */
   h+='</div></div>';
-  /* ===== 全宽开始按钮（移到最底部，更醒目） ===== */
+  }
+  /* ===== 全宽开始按钮（两模式共用，自定义模式也保留） ===== */
   h+='<button class="btn primary block" data-act="start" style="min-height:58px;font-size:17px;margin-top:14px">🚀 开始练习</button>';
   h+='<div class="tiny muted center" data-default-tip style="margin-top:6px">'+defaultPlanTipHtml()+'</div>';
   h+='<div class="tiny muted center" style="margin-top:10px">所有数据仅保存在本机，不联网、不上传</div>';
   return h;
 };
+/* 自定义出题：把某个 cond 的编辑模式与草稿同步到 UI 状态。
+   _cType 是 UI 模式的唯一权威（normalizeCond 会把「空 expressions 的 custom」降级为 normal，
+   不能拿它反推正在编辑的模式）；仅在首次启动与明确载入方案时调用。 */
+function syncCustomUiState(cond,preferDraft){
+  var cc=cond||{};
+  window._cType=cc.type==="custom"?"custom":"normal";
+  /* 载入已保存方案：按 PRD §5.4 用规范化 expressions 回填；
+     模式切换 / 取消编辑：保留用户原始输入草稿 qStartText。 */
+  window._customDraft=cc.type==="custom"
+    ?((preferDraft&&typeof cc.qStartText==="string")
+        ?cc.qStartText
+        :(Array.isArray(cc.expressions)?cc.expressions.join("\n"):"")):"";
+}
+/* 自定义出题：校验反馈区渲染（校验按钮与输入实时化共用） */
+function renderCustomFeedback(v){
+  var el=document.getElementById("customFeedback");if(!el)return;
+  if(v.ok){el.style.color="";el.innerHTML="✅ "+v.count+" 题校验通过";return}
+  el.style.color="var(--danger,#d33)";
+  el.innerHTML=v.errors.map(function(e){return "• "+esc(e)}).join("<br>");
+}
+/* 写操作入口统一拦截：校验失败返回第一条错误文案，成功返回 null */
+function customGuard(){
+  if(window._cType!=="custom")return null;
+  var ta=$("#customExprs"),text=ta?ta.value:(window._customDraft||"");
+  window._customDraft=text;
+  if(S.lastCondition)S.lastCondition.qStartText=text;
+  var v=validateCustomLines(text);
+  renderCustomFeedback(v);
+  return v.ok?null:v.errors[0];
+}
+/* 方案列表：自定义方案副标题（前两行表达式预览，过长省略） */
+function customPlanSubtitle(pc){
+  var exps=Array.isArray(pc.expressions)?pc.expressions:[];
+  var preview=exps.slice(0,2).map(function(e){
+    var s=String(e).replace(/\s+/g,"");
+    return s.length>14?s.slice(0,14)+"…":s;
+  }).join(" / ");
+  return "自定义 "+exps.length+" 题"+(preview?" · "+preview+(exps.length>2?"…":""):"");
+}
 
 function sw(id,label,on){return '<div class="switch"><span class="small">'+label+'</span><div class="sw'+(on?" on":"")+'" data-sw="'+id+'"><i></i></div></div>'}
 function prefSw(id,label,on){return '<div class="switch"><span class="small">'+label+'</span><div class="sw'+(on?" on":"")+'" data-pref="'+id+'"><i></i></div></div>'}
@@ -2965,16 +3146,18 @@ function editingPlan(){
   for(var i=0;i<S.plans.length;i++){if(S.plans[i]&&S.plans[i].id===editingPlanId)return S.plans[i]}
   return null;
 }
-/* 深拷贝 cond：ops / ranges / opSlots 全部生成新数组，避免 normalizeCond() 原地补字段时
-   改动到 S.plans 里已保存的原始 cond 对象（浅拷贝会让 ranges 仍指向同一数组）。 */
+/* 深拷贝 cond：ops / ranges / opSlots / expressions 全部生成新数组，避免 normalizeCond() 原地补字段时
+   改动到 S.plans 里已保存的原始 cond 对象（浅拷贝会让 ranges 仍指向同一数组）。
+   自定义方案新增 expressions：必须单独 .slice()，否则编辑方案会污染已保存的原方案。 */
 function cloneCond(c){
   var src=c||{},copy={};
   Object.keys(src).forEach(function(k){
-    if(k!=="ops"&&k!=="ranges"&&k!=="opSlots")copy[k]=src[k];
+    if(k!=="ops"&&k!=="ranges"&&k!=="opSlots"&&k!=="expressions")copy[k]=src[k];
   });
   copy.ops=Array.isArray(src.ops)?src.ops.slice():null;
   copy.ranges=Array.isArray(src.ranges)?src.ranges.map(function(r){return {min:r&&r.min,max:r&&r.max}}):null;
   copy.opSlots=Array.isArray(src.opSlots)?src.opSlots.map(function(x){return (Array.isArray(x)?x:[]).slice()}):null;
+  copy.expressions=Array.isArray(src.expressions)?src.expressions.slice():null;
   return normalizeCond(copy);
 }
 /* 退出编辑态；返回「之前确实处于编辑态」，调用方据此决定是否整页重绘表单恢复普通态。 */
@@ -2991,7 +3174,8 @@ function defaultPlan(){
 }
 function defaultCond(){
   var p=defaultPlan();
-  return p?normalizeCond(Object.assign({},p.cond)):normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
+  /* 改用 cloneCond：默认自定义方案的 expressions 不外泄引用；对 normal 方案行为等价 */
+  return p?cloneCond(p.cond):cloneCond(S.lastCondition||condFromGrade(GRADES[0],20));
 }
 function defaultPlanTipHtml(){
   var p=defaultPlan();
@@ -3015,7 +3199,7 @@ function bindPlanList(){
     var p=S.plans.filter(function(x){return x.id===b.getAttribute("data-use")})[0];
     if(p){
       clearPlanEdit();   /* 第28期：使用（载入）方案即退出编辑态，避免「更新方案」误覆盖 */
-      S.lastCondition=cloneCond(p.cond);save();rerenderSetupPage();toast("已载入方案「"+p.name+"」")
+      S.lastCondition=cloneCond(p.cond);syncCustomUiState(S.lastCondition);save();rerenderSetupPage();toast("已载入方案「"+p.name+"」")
     }
   }});
   document.querySelectorAll("[data-default]").forEach(function(b){b.onclick=function(){
@@ -3026,7 +3210,7 @@ function bindPlanList(){
     var wasEditing=clearPlanEdit();  /* 第28期：设为默认 / 取消默认也退出编辑态 */
     if(cancelling){S.defaultPlanId=null;toast("已取消默认方案")}
     else{
-      S.defaultPlanId=id;S.lastCondition=cloneCond(p.cond);
+      S.defaultPlanId=id;S.lastCondition=cloneCond(p.cond);syncCustomUiState(S.lastCondition);
       toast("⭐ 已设为默认方案「"+p.name+"」，首页「开始练习」将直接套用");
     }
     save();
@@ -3052,7 +3236,7 @@ function bindPlanList(){
     if(!p){toast("方案不存在，请刷新后再试");return}
     /* 已在编辑态时再点另一个方案的编辑，不重置快照，保证「取消编辑」总能回到最初的条件 */
     if(!editingPlanId)planEditSnapshot=S.lastCondition?cloneCond(S.lastCondition):null;
-    S.lastCondition=cloneCond(p.cond);
+    S.lastCondition=cloneCond(p.cond);syncCustomUiState(S.lastCondition);
     editingPlanId=id;
     save();rerenderSetupPage();
     toast("✎ 正在编辑方案「"+esc(p.name)+"」，改完点「更新方案」");
@@ -3066,7 +3250,11 @@ function planListHtml(){
     var isEditing=editingPlanId===p.id;   /* 第28期：正在编辑的方案给一个「编辑中」标记 */
     /* 第28期：四个操作按钮放进可换行的内层 row（width:100% 强制另起一行），
        窄屏下自动折行、右对齐，复用现有 .btn.sm.ghost / .item 样式，不新增 CSS 规则。 */
-    return '<div class="item" style="flex-wrap:wrap"><div class="ic-box" style="background:var(--brand-l)">'+(isDef?"⭐":"📐")+'</div><div class="grow"><div class="t1">'+esc(p.name)+(isDef?' <span class="hint">默认</span>':'')+(isEditing?' <span class="hint">编辑中</span>':'')+'</div><div class="t2">'+pc.count+"题 · "+(pc.termCount===3?"三数":"两数")+" · "+pc.ops.join(" ")+(pc.focusNum?" · 专项 "+pc.focusNum+"（含结果）":"")+(pc.ansMin||pc.ansMax?" · 答案 "+(pc.ansMin||0)+"~"+(pc.ansMax||"不限"):"")+" · "+pc.min+"~"+pc.max+"</div></div>"
+    /* 自定义出题：🧮 标识 + 表达式预览；普通方案副标题逐字保持原样 */
+    var pcIcon=pc.type==="custom"?"🧮":(isDef?"⭐":"📐");
+    var pcSub=pc.type==="custom"?customPlanSubtitle(pc)
+      :(pc.count+"题 · "+(pc.termCount===3?"三数":"两数")+" · "+pc.ops.join(" ")+(pc.focusNum?" · 专项 "+pc.focusNum+"（含结果）":"")+(pc.ansMin||pc.ansMax?" · 答案 "+(pc.ansMin||0)+"~"+(pc.ansMax||"不限"):"")+" · "+pc.min+"~"+pc.max);
+    return '<div class="item" style="flex-wrap:wrap"><div class="ic-box" style="background:var(--brand-l)">'+pcIcon+'</div><div class="grow"><div class="t1">'+esc(p.name)+(isDef?' <span class="hint">默认</span>':'')+(isEditing?' <span class="hint">编辑中</span>':'')+'</div><div class="t2">'+pcSub+"</div></div>"
       +'<div class="row wrap" style="width:100%;gap:6px;justify-content:flex-end">'
       +'<button class="btn sm ghost" data-use="'+p.id+'">使用</button>'
       +'<button class="btn sm ghost" data-edit="'+p.id+'">✎ 编辑</button>'
@@ -3108,11 +3296,28 @@ function normalizeCond(c){
   c.digits=clamp(String(mx).length,1,4);
   /* 「难度系数」设置项已删；保留字段（来自年级预设/老方案）继续影响积分 */
   if(!c.difficulty||!isFinite(c.difficulty)||c.difficulty<=0)c.difficulty=1;
+  /* 自定义出题迁移：老方案无 type 即 normal；custom 但 expressions 缺失/空则降级 normal 兜底，
+     保证老存档零影响且不会出 0 题。自定义模式固定不限时（隐藏限时控件）。 */
+  if(c.type!=="custom")c.type="normal";
+  if(c.type==="custom"){
+    if(!Array.isArray(c.expressions)||!c.expressions.length){c.type="normal";c.expressions=[]}
+    else c.timeLimit=0;
+  }else{
+    delete c.expressions;
+  }
   return c;
 }
 function readCond(){
   var c=S.lastCondition||condFromGrade(GRADES[0],20);
   c=Object.assign({},c);
+  /* 自定义模式：普通出题控件已隐藏，读 textarea 并重建 expressions；
+     校验错误由 save/start 入口的 customGuard 拦截，这里只保留通过的行。 */
+  if(window._cType==="custom"){
+    var txt=window._customDraft||"",cv=validateCustomLines(txt);
+    c.type="custom";c.expressions=cv.expressions.slice();c.qStartText=txt;
+    c.qtype="input";c.timeLimit=0;
+    return normalizeCond(c);
+  }
   c.ops=window._cOps?window._cOps.slice():c.ops.slice();
   /* 第12期：数字位数 / 难度系数设置项已删，不再从 UI 读取 */
   c.qtype=window._cQt||c.qtype;c.timeLimit=(window._cTime===undefined?c.timeLimit:window._cTime);
@@ -4344,11 +4549,51 @@ BIND.parent=function(){
 BIND.setup=function(){
   var c=normalizeCond(S.lastCondition||condFromGrade(GRADES[0],20));
   S.lastCondition=c;
+  /* 自定义出题：_cType 为 UI 模式唯一权威，重绘不覆盖；首次进入时才从 cond 推断 */
+  if(window._cType===undefined||window._cType===null)window._cType=(c.type==="custom"?"custom":"normal");
+  if(typeof window._customDraft!=="string"){
+    window._customDraft=window._cType==="custom"
+      ?(typeof c.qStartText==="string"?c.qStartText:(Array.isArray(c.expressions)?c.expressions:[]).join("\n")):"";
+  }
   window._cOps=c.ops.slice();window._cQt=c.qtype;   /* 第12期：不再有 _cDig/_cDiff */
   window._cTime=c.timeLimit;window._cSw={carry:c.carry,borrow:c.borrow,exactDivision:c.exactDivision!==false};
   window._cTerm=c.termCount;
   window._cSlots=c.opSlots.map(function(x){return x.slice()});
-  $("#cCount").oninput=function(){$("#cntLabel").textContent=this.value};
+  var cCountEl=$("#cCount");
+  if(cCountEl)cCountEl.oninput=function(){var l=$("#cntLabel");if(l)l.textContent=this.value};
+  /* 模式切换：普通→自定义先快照普通控件；自定义→普通保留草稿与旧普通字段，逐字不改普通逻辑 */
+  document.querySelectorAll("[data-mode]").forEach(function(b){b.onclick=function(){
+    var m=b.getAttribute("data-mode");if(window._cType===m)return;
+    var prevDraft=(S.lastCondition&&typeof S.lastCondition.qStartText==="string")?S.lastCondition.qStartText:(window._customDraft||"");
+    if(m==="custom"){
+      var nc=readCond();   /* 此刻仍是普通视图，普通控件存在 */
+      nc.type="custom";nc.qtype="input";nc.timeLimit=0;nc.expressions=[];nc.qStartText=prevDraft;
+      S.lastCondition=nc;window._customDraft=prevDraft;window._cType="custom";
+    }else{
+      var oc=S.lastCondition||{};oc.type="normal";oc.qStartText=prevDraft;
+      S.lastCondition=oc;window._customDraft=prevDraft;window._cType="normal";
+    }
+    save();rerenderSetupPage();
+  }});
+  /* 自定义算式：输入即时统计 + 校验反馈（P1 实时化），校验按钮走同一渲染 */
+  var ta=$("#customExprs");
+  if(ta){
+    ta.oninput=function(){
+      window._customDraft=this.value;
+      if(S.lastCondition)S.lastCondition.qStartText=this.value;
+      var v=validateCustomLines(this.value),cnt=$("#customCount");
+      if(cnt)cnt.textContent="共 "+v.count+" 题（最多 50）";
+      renderCustomFeedback(v);
+    };
+    ta.onchange=ta.oninput;
+  }
+  var vb=$("#btnValidateCustom");
+  if(vb)vb.onclick=function(){
+    var el=$("#customExprs"),text=el?el.value:(window._customDraft||"");
+    window._customDraft=text;
+    if(S.lastCondition)S.lastCondition.qStartText=text;
+    renderCustomFeedback(validateCustomLines(text));
+  };
   /* 第15期：年级预设已移除，不再有 [data-grade] 绑定 */
   /* 第10期：全局「默认运算类型」控件已删，运算类型由逐位 [data-slot] 控制 */
   /* 第9期：运算数个数切换（先保存当前所有输入，再重渲染） */
@@ -4437,6 +4682,8 @@ function handleAct(act,btn){
       if(editingPlanId){editingPlanId=null;planEditSnapshot=null}
       startSession(defaultCond(),"normal");break;   /* 第15期：有默认方案就直接套用 */
     case "start":
+      /* 自定义模式：写操作前先逐行校验，失败即拦截，不进入练习 */
+      var startErr=customGuard();if(startErr){toast(startErr);return}
       var c2=readCond();
       var slotsOk=c2.opSlots.slice(0,c2.termCount-1).every(function(x){return x&&x.length});
       if(!c2.ops.length||!slotsOk){toast("请先选择至少一种运算");return}
@@ -4453,11 +4700,12 @@ function handleAct(act,btn){
     case "savePlan":
       var name=$("#planName").value.trim();
       if(!name){toast("先给方案起个名字吧");return}
+      var saveErr=customGuard();if(saveErr){toast(saveErr);return}
       var c3=readCond();
       var asDefault=!!($("#planDefault")&&$("#planDefault").checked);
       var pid="p"+Date.now();
       S.plans.push({id:pid,name:name,cond:c3,createdAt:Date.now()});
-      if(asDefault){S.defaultPlanId=pid;S.lastCondition=Object.assign({},c3)}
+      if(asDefault){S.defaultPlanId=pid;S.lastCondition=cloneCond(c3)}
       save();refreshPlanUI();
       toast(asDefault?"✅ 已保存并设为默认方案「"+esc(name)+"」":"✅ 方案「"+esc(name)+"」已保存");
       break;
@@ -4470,6 +4718,7 @@ function handleAct(act,btn){
       }
       var upName=$("#planName").value.trim();
       if(!upName){toast("方案名称不能为空");return}
+      var upErr=customGuard();if(upErr){toast(upErr);return}
       var upCond=readCond();
       var upDup=S.plans.some(function(x){return x.id!==upPlan.id&&x.name===upName});
       /* 按 id 覆盖：保持原 id / createdAt，只换 name 与 cond，并记 updatedAt */
@@ -4486,6 +4735,7 @@ function handleAct(act,btn){
       /* 语义：取消编辑 = 放弃本次载入与修改，恢复到「进入编辑前」的 S.lastCondition 快照，
          方案本身不动；既不清空用户原有条件，也不把被编辑方案的 cond 留在当前设置里。 */
       S.lastCondition=planEditSnapshot;
+      syncCustomUiState(S.lastCondition,true);   /* 自定义模式取消编辑：恢复快照的模式与草稿 */
       editingPlanId=null;planEditSnapshot=null;
       save();rerenderSetupPage();toast("已取消编辑，方案未改动");
       break;

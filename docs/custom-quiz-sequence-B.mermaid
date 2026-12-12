@@ -1,0 +1,41 @@
+%% 算术大冒险 · 自定义出题增量 —— 链路 B 时序图：设默认 → 首页开始 → 按序出题 → 答题 → 结算
+sequenceDiagram
+    actor Kid as 儿童
+    participant HA as handleAct(quickstart)
+    participant DC as defaultCond
+    participant SS as startSession
+    participant GC as genCustomQuestions
+    participant RQ as renderQuestion
+    participant SA as submitAnswer
+    participant AM as addMistake
+    participant AV as answerVoiceFiles
+    participant FS as finishSession
+    Kid->>HA: 首页点「🚀 开始练习」
+    HA->>DC: defaultCond()
+    DC->>DC: 默认方案 custom → cloneCond(p.cond)
+    DC-->>HA: {type:"custom", expressions:[...]}
+    HA->>SS: startSession(cond, "normal")
+    SS->>SS: S.lastCondition=cond; save()
+    SS->>GC: cond.type==="custom" → genCustomQuestions(cond)
+    loop 每条 expressions 按录入顺序
+        GC->>GC: parseCustomExpression(expr) 重建题对象
+    end
+    GC-->>SS: questions[]（固定序、无洗牌、无错题）
+    SS->>RQ: renderQuestion() 第1题
+    RQ->>Kid: 显示 expr + ?（余数题保留「填商」提示）
+    Kid->>SA: 输入答案 → 确定
+    SA->>SA: userVal===q.ans 判对（余数题只填商）
+    alt 答对
+        SA->>AV: answerVoiceFiles(q) 读 ans+余数
+        SA->>SA: calcPoints(q,combo,elapsed) 计分 + grantPoints
+    else 答错
+        SA->>AM: addMistake(q, raw, reason)
+        AM->>AM: key = q._mistakeKey = "custom|"+expr
+        SA->>AV: 语音播正确答案（含余数）
+    end
+    SA->>RQ: advance → 下一题 / finishSession
+    Note over GC,FS: 题全部答完
+    SS->>FS: finishSession(false)
+    FS->>FS: acc 百分制 / 星星 90·70·50 / correctStars=答对数
+    FS->>FS: resultVoiceFiles(acc,correct) + 结算页（口径不变）
+    FS-->>Kid: 结算页 + 语音（零新增口径）

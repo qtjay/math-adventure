@@ -1,0 +1,32 @@
+%% 算术大冒险 · 自定义出题增量 —— 时序图（增量专属，不覆盖基线 sequence-diagram.mermaid）
+
+%% 链路 A：家长录入 → 校验 → 保存为方案
+sequenceDiagram
+    actor Parent as 家长
+    participant UI as VIEWS_setup / BIND.setup
+    participant V as validateCustomLines
+    participant H as handleAct(savePlan/updatePlan)
+    participant S as S.plans / localStorage
+    Parent->>UI: 切到「自定义算式」模式
+    UI->>UI: window._cType="custom" → rerenderSetupPage()
+    UI->>Parent: 显示 textarea + 示例 + 校验按钮
+    Parent->>UI: 输入多行算式 / 点「🔍 校验算式」
+    UI->>V: validateCustomLines(textarea.value)
+    V->>V: 逐行 normalize→tokenize→eval→parse
+    V-->>UI: {ok, questions, expressions, errors, count}
+    UI->>Parent: 反馈「✅ N 题校验通过」或逐行错误(§3.5)
+    Parent->>UI: 填方案名 → 点「保存方案/更新方案」
+    UI->>H: data-act=savePlan/updatePlan
+    H->>V: readCond() 内再次 validateCustomLines（拦截）
+    alt 校验失败
+        V-->>H: ok=false, errors[]
+        H->>Parent: toast 首条错误，不保存
+    else 校验通过
+        V-->>H: ok=true, expressions[]
+        H->>S: plans.push/update {cond:{type:"custom",expressions,...}}
+        H->>S: 若设默认 → defaultPlanId=id, lastCondition=cloneCond(cond)
+        H->>Parent: toast「已保存/更新 ✅」+ 刷新方案列表(🧮 标识)
+    end
+
+%% 链路 B：设默认 → 首页开始 → 按序出题 → 答题 → 结算
+%% （注：标准 Mermaid 单图建议一条 sequenceDiagram；此为第二条链路，单独存为 custom-quiz-sequence-B.mermaid 或按需合并）
