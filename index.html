@@ -1161,7 +1161,7 @@ function defaults(){
       totalAnswered:0,totalCorrect:0,totalPoints:0,perfectRounds:0,threeStars:0,
       reviewCorrect:0,masteredCount:0,opCorrect:{"+":0,"-":0,"×":0,"÷":0},
       achievements:{},inventory:{},activeSkin:"default",petXp:0,
-      muted:false,focusMode:false,voice:true,vehAnim:true,
+      muted:false,focusMode:false,voice:true,vehAnim:true,reviewInPractice:true,
       dailyPointsDate:"",dailyPoints:0,
       todayDate:"",todayAnswered:0,todayCorrect:0,todayMaxCombo:0,todayReview:0,
       taskClaimed:{},
@@ -2380,9 +2380,14 @@ function pickReviewMistakes(cond,limit){
       _m:m,_review:true};
   });
 }
+/* 第31期：错题本「练习时随机复习错题」开关读取。老存档没有该字段（undefined）时一律视为开启，
+   只有显式 false 才关闭；错题本 review 模式不经过 genQuestions，故不受此开关影响。 */
+function reviewInPracticeOn(){
+  return !!(S&&S.profile&&S.profile.reviewInPractice!==false);
+}
 function genQuestions(cond,count){
   count=count||20;
-  var rev=pickReviewMistakes(cond,Math.min(4,Math.max(1,Math.round(count*0.2))));
+  var rev=reviewInPracticeOn()?pickReviewMistakes(cond,Math.min(4,Math.max(1,Math.round(count*0.2)))):[];
   var list=[],seen={},guard=0;
   rev.forEach(function(q){seen[q.expr||(q.op+"|"+q.a+"|"+q.b)]=1;if(q.qtype==="choice")q.options=makeOptions(q)});
   var need=Math.max(0,count-rev.length);
@@ -2980,6 +2985,14 @@ VIEWS_setup=function(opts){
   var draftInfo=validateCustomLines(customDraft);
   /* 第28期：编辑态只在渲染时从模块级变量读取，天然跨 rerenderSetupPage() 整页重绘存活。 */
   var ep=editingPlan(),isEditing=!!ep;
+  /* 第31期：算式键盘 4×4 键位表：[data-kb, 显示文案, 样式类, 附加样式]。
+     数组顺序即 DOM 顺序 = 行1..行4 每行 4 格；第 4 列固定为 + − × ÷。 */
+  var customKbKeys=[
+    ["1","1","opt num",""],["2","2","opt num",""],["3","3","opt num",""],["+","+","btn sm blue","font-size:18px"],
+    ["4","4","opt num",""],["5","5","opt num",""],["6","6","opt num",""],["-","−","btn sm blue","font-size:18px"],
+    ["7","7","opt num",""],["8","8","opt num",""],["9","9","opt num",""],["×","×","btn sm blue","font-size:18px"],
+    ["bs","⌫ 退格","btn sm ghost","font-size:12px"],["0","0","opt num",""],["nl","↵ 换行","btn sm ghost","font-size:12px"],["÷","÷","btn sm blue","font-size:18px"]
+  ];
   var h="";
   h+='<div class="sec-title">🎯 出题设置 <span class="st-sub">设定题目范围与规则</span></div>';
   h+='<div class="opts" id="modeOpts" style="margin-bottom:12px">'
@@ -2988,10 +3001,13 @@ VIEWS_setup=function(opts){
   h+='<input type="hidden" id="cTermCount" value="'+n+'">';
   /* ===== 第17期：家长设置拆成两张独立卡片（每日目标 / 保存出题方案），视觉上明确分组 ===== */
   if(!hideDailyGoal)h+=dailyGoalCardHtml();
-  h+='<div class="card"><div class="label">'+(isEditing?('✎ 编辑方案：'+esc(ep.name)):'💾 保存出题方案')+'</div>'
+  /* 第31期：整张「保存出题方案」卡（含按钮）统一放到设置卡之后、开始练习之前；
+     先组装成字符串，视图末尾再追加，保证两处入口（独立 setup / 家长后台 📝 出题）顺序一致。 */
+  var planCardHtml='<div class="card"><div class="label">'+(isEditing?('✎ 编辑方案：'+esc(ep.name)):'💾 保存出题方案')+'</div>'
     +(isEditing?'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">已把该方案的条件载入下方设置，修改后点「更新方案」覆盖保存（可改名）；点「取消编辑」放弃本次修改。</div>':'')
-    /* 第30期：保存/更新按钮移到视图底部（见下方 bottom action 区），命名输入框与方案列表保持原位 */
-    +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"></div>'
+    +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"><button class="btn sm blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
+    +(isEditing?'<button class="btn sm ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
+    +'</div>'
     +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由下方有效算式行数决定，最多 50 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
       :'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
        +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">')
@@ -3007,17 +3023,13 @@ VIEWS_setup=function(opts){
       +'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">一行输入一个算式，系统自动算答案；支持 + - × ÷（也支持 * / x），从左到右计算，如 12+8×3=60。</div>'
       +'<textarea id="customExprs" rows="8" placeholder="35+48&#10;12+8×3&#10;100÷8" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:15px;line-height:1.6;resize:vertical">'+esc(customDraft)+'</textarea>'
       +'<div class="tiny muted" style="margin-top:6px">示例：35+48（83） · 100÷8（12 余 4，填 12） · 9-3×2（12）</div>'
-      /* 第30期：自定义算式键盘（仅 custom 模式出现）。减号插入规范 ASCII '-'（解析器归一化表接受），
-         乘除插入 × ÷；点击走 BIND.setup 的 [data-kb] 绑定，插入后手动触发 textarea.oninput 同步草稿/统计。 */
-      +'<div class="opts" id="customKeyboard" style="margin-top:10px;gap:6px">'
-      +'<div class="tiny muted" style="width:100%;margin-bottom:2px">🔢 算式键盘（点按插入光标处）</div>'
-      +[1,2,3,4,5,6,7,8,9,0].map(function(d){return '<button type="button" class="opt num" data-kb="'+d+'" style="min-width:64px;min-height:50px">'+d+'</button>'}).join("")
-      +'<button type="button" class="btn sm blue" data-kb="+" style="min-width:56px;min-height:50px;font-size:18px">+</button>'
-      +'<button type="button" class="btn sm blue" data-kb="-" style="min-width:56px;min-height:50px;font-size:18px">−</button>'
-      +'<button type="button" class="btn sm blue" data-kb="×" style="min-width:56px;min-height:50px;font-size:18px">×</button>'
-      +'<button type="button" class="btn sm blue" data-kb="÷" style="min-width:56px;min-height:50px;font-size:18px">÷</button>'
-      +'<button type="button" class="btn sm ghost" data-kb="nl" style="min-width:80px;min-height:50px">↵ 换行</button>'
-      +'<button type="button" class="btn sm ghost" data-kb="bs" style="min-width:80px;min-height:50px">⌫ 退格</button>'
+      /* 第31期：自定义算式键盘重排为 4 行 × 4 列，宽度随 textarea（同为 100% 卡宽）等分；
+         数字 1-9 与 0 占左侧三列，四个运算符固定最右列，退格/换行在第 4 行。
+         减号显示「−」但插入规范 ASCII '-'（解析器归一化表接受），乘除插入 × ÷；
+         data-kb 值集合与点击走 BIND.setup 的 [data-kb] 绑定逻辑均未改动。 */
+      +'<div class="tiny muted" style="margin-top:10px;margin-bottom:2px">🔢 算式键盘（点按插入光标处）</div>'
+      +'<div id="customKeyboard" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:100%;box-sizing:border-box">'
+      +customKbKeys.map(function(k){return '<button type="button" class="'+k[2]+'" data-kb="'+k[0]+'" style="min-width:0;min-height:50px;padding:0 4px'+(k[3]?';'+k[3]:'')+'">'+k[1]+'</button>'}).join("")
       +'</div>'
       +'<div class="row wrap" style="gap:8px;align-items:center;margin-top:8px"><button class="btn sm blue" id="btnValidateCustom">🔍 校验算式</button><span class="tiny muted" id="customCount">共 '+draftInfo.count+' 题（最多 50）</span></div>'
       +'<div id="customFeedback" class="tiny" style="margin-top:8px"></div></div>';
@@ -3073,12 +3085,9 @@ VIEWS_setup=function(opts){
   /* 第17期：「趣味与鼓励」卡已移入家长后台「显示与声音」卡 */
   h+='</div></div>';
   }
-  /* 第30期：保存/更新按钮（含编辑态的取消编辑）统一放到视图最底部，紧邻「开始练习」之前。
-     命名输入框、默认勾选与方案列表均留在上方原卡内；两处入口共用本视图，故一次改动两处生效。 */
-  h+='<div class="row wrap" id="planBottomActions" style="gap:8px;margin-top:12px">'
-    +'<button class="btn blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
-    +(isEditing?'<button class="btn ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
-    +'</div>';
+  /* 第31期：整张保存卡（含 #planName / #planDefault / #planList / 题量控件与按钮）最后追加，
+     位于全部普通/自定义设置卡之后、开始练习之前；按钮回到卡内后 handleAct 仍走 data-act 委托。 */
+  h+=planCardHtml;
   /* ===== 全宽开始按钮（两模式共用，自定义模式也保留） ===== */
   h+='<button class="btn primary block" data-act="start" style="min-height:58px;font-size:17px;margin-top:10px">🚀 开始练习</button>';
   h+='<div class="tiny muted center" data-default-tip style="margin-top:6px">'+defaultPlanTipHtml()+'</div>';
@@ -3557,6 +3566,12 @@ VIEWS_mistakes=function(){
   var due=S.mistakes.filter(function(m){return !m.mastered&&m.nextReviewAt<=Date.now()});
   var mastered=S.mistakes.filter(function(m){return m.mastered}).length;
   h+='<div class="statgrid" style="margin-bottom:12px">'+stat(S.mistakes.length,"错题总数","--red")+stat(due.length,"待复习","--brand-d")+stat(mastered,"已掌握","--green")+"</div>";
+  /* 第31期：练习时掺入错题复习的开关，默认开启（老存档无字段也视为开启）。
+     复用 .switch/.sw 样式；走 bindCommon 的 data-act 委托，在 handleAct 里 save() 持久化。 */
+  h+='<div class="card" style="margin-bottom:12px">'
+    +'<div class="switch"><span class="small">🔁 练习时随机复习错题（只复习符合当前出题方案的错题）</span>'
+    +'<div class="sw'+(reviewInPracticeOn()?" on":"")+'" id="reviewInPracticeSw" data-act="toggleReviewInPractice"><i></i></div></div>'
+    +'<div class="tiny muted" style="margin-top:6px">开启后普通练习会按「到期优先、错得多优先」掺入约 20% 的错题（最多 4 题）；关闭后本轮全部出新题。不影响下方「开始复习待复习错题」。</div></div>';
   if(due.length)h+='<button class="btn primary block" data-act="reviewDue" style="margin-bottom:14px">🔁 开始复习 '+due.length+" 道待复习错题</button>";
   h+='<div class="tabbar" id="mTabs">'
     +'<button class="tb on" data-mf="all">全部</button><button class="tb" data-mf="due">待复习</button>'
@@ -4744,6 +4759,13 @@ function handleAct(act,btn){
       var gv=parseInt(gEl.value,10);
       if(isNaN(gv)||gv<20||gv>200){toast("请输入 20-200 之间的数字");return}
       S.profile.dailyGoal=gv;save();toast("每日目标已设为 "+gv+" 题 ✅");
+      break;
+    /* ---------- 第31期：错题本「练习时随机复习错题」开关（默认开启，仅影响普通练习掺题） ---------- */
+    case "toggleReviewInPractice":
+      S.profile.reviewInPractice=!reviewInPracticeOn();
+      save();
+      if(btn)btn.classList.toggle("on",reviewInPracticeOn());
+      toast(reviewInPracticeOn()?"已开启：练习时会掺入错题复习 ✅":"已关闭：练习全部出新题");
       break;
     case "savePlan":
       var name=$("#planName").value.trim();
