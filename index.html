@@ -3004,11 +3004,11 @@ VIEWS_setup=function(opts){
   /* 第31期：整张「保存出题方案」卡（含按钮）统一放到设置卡之后、开始练习之前；
      先组装成字符串，视图末尾再追加，保证两处入口（独立 setup / 家长后台 📝 出题）顺序一致。 */
   var planCardHtml='<div class="card"><div class="label">'+(isEditing?('✎ 编辑方案：'+esc(ep.name)):'💾 保存出题方案')+'</div>'
-    +(isEditing?'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">已把该方案的条件载入下方设置，修改后点「更新方案」覆盖保存（可改名）；点「取消编辑」放弃本次修改。</div>':'')
+    +(isEditing?'<div class="tiny muted" style="line-height:1.8;margin-bottom:8px">已把该方案的条件载入上方设置，修改后点「更新方案」覆盖保存（可改名）；点「取消编辑」放弃本次修改。</div>':'')
     +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"><button class="btn sm blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
     +(isEditing?'<button class="btn sm ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
     +'</div>'
-    +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由下方有效算式行数决定，最多 50 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
+    +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由上方自定义算式卡中的有效行数决定，最多 50 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
       :'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
        +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">')
     /* 编辑态隐藏「同时设为默认」复选框：更新只覆盖该方案，defaultPlanId 保持不变，避免语义混淆 */
