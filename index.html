@@ -1498,16 +1498,20 @@ function launchVehicle(scene,opts){
 }
 
 /* ---------- 世界旅行地图系统 ---------- */
-function travelDefaults(){return {gas:0,tickets:0,todayDate:"",pickedToday:false,visited:{},currentCity:null}}
-/* 老数据迁移：visited 仅保留仍存在的新世界城市，旧 routeStart/pos/arrivedToday 忽略 */
+function travelDefaults(){return {gas:0,tickets:0,todayDate:"",pickedToday:false,visited:{},currentCity:null,goalRewardDate:""}}
+/* 老数据迁移：visited 仅保留仍存在的新世界城市，旧 routeStart/pos/arrivedToday 忽略。
+   goalRewardDate 缺字段补空串、已有值原样保留；未知旧字段也一并保留，禁止整体覆盖或删除。 */
 function migrateTravel(old){
   var t=travelDefaults();
   if(!old)return t;
+  /* 先保留全部旧字段，再用归一化值覆盖已知字段，保证迁移幂等 */
+  for(var key in old){if(Object.prototype.hasOwnProperty.call(old,key))t[key]=old[key]}
   t.gas=typeof old.gas==="number"?old.gas:0;
   t.tickets=typeof old.tickets==="number"?old.tickets:0;
   t.todayDate=old.todayDate||"";
   t.pickedToday=!!old.pickedToday;
   t.currentCity=old.currentCity||null;
+  t.goalRewardDate=(typeof old.goalRewardDate==="string"&&old.goalRewardDate)?old.goalRewardDate:"";
   var v=old.visited||{},vis={};
   for(var k in v){if(v[k]&&cityById(k))vis[k]=true}
   t.visited=vis;
@@ -1536,7 +1540,7 @@ function lightCity(id,byTicket){
   if(byTicket){
     if((t.tickets||0)<1){toast("机票不够 ✈️ 连续达标或超额完成可获得");return}
   }else{
-    if((t.gas||0)<1){toast("汽油不够 ⛽ 完成每日目标领 1 桶");return}
+    if((t.gas||0)<1){toast("汽油不够 ⛽ 答对 "+(p.dailyGoal||100)+" 题领 1 桶");return}
     if(!canPick(city)){toast("这个地点还去不了，先从相邻地点出发吧 🗺️");return}
   }
   if(byTicket){t.tickets--}else{t.gas--}
@@ -1584,7 +1588,7 @@ function worldPick(id){
   if(canGas&&(t.gas||0)>=1&&(t.tickets||0)>=1){confirmPick(city);return}
   if(canGas&&(t.gas||0)>=1){lightCity(id,false);return}
   if((t.tickets||0)>=1){lightCity(id,true);return}
-  if(canGas){toast("汽油不够 ⛽ 完成每日目标领 1 桶")}
+  if(canGas){toast("汽油不够 ⛽ 答对 "+(p.dailyGoal||100)+" 题领 1 桶")}
   else{toast("这个地点还去不了，先从相邻或已点亮的地方出发吧 🗺️")}
 }
 function confirmPick(city){
@@ -2682,11 +2686,13 @@ VIEWS_home=function(){
   var tAcc=tAns?Math.round(tCor/tAns*100):0,tStars=p.todayStars||0;
   var goal=p.dailyGoal||100;
   var goalPct=clamp(Math.round(tAns/goal*100),0,100);
-  var goalLeft=Math.max(0,goal-tAns);
   var goalReached=!!p.dailyGoalReached||goalPct>=100;
   var tT=p.travel||travelDefaults(),tVisited=Object.keys(tT.visited||{}).length;
-  var canTravel=!!p.dailyGoalReached&&!tT.pickedToday;
-  var travelPct=(p.dailyGoalReached||tT.pickedToday)?100:goalPct;
+  /* 世界旅行只看「今日答对题数」：与今日目标（已答题数 todayAnswered）的进度/解锁完全解耦 */
+  var travelReached=tCor>=goal;
+  var travelGoalLeft=Math.max(0,goal-tCor);
+  var travelPct=(travelReached||tT.pickedToday)?100:clamp(Math.round(tCor/goal*100),0,100);
+  var canTravel=travelReached&&!tT.pickedToday;
   /* [顶部] 达标横幅：只提示尚未提交申请 / 未兑现的奖品，提交后横幅自动消失（原样保留，置于 hero 之前） */
   var readyPrizes=redeemReadyPrizes(p).filter(function(pr){return !prizeHasPending(p,pr)});
   if(readyPrizes.length){
@@ -2757,9 +2763,9 @@ VIEWS_home=function(){
     +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--brand-d)">'+(tT.gas||0)+'</div><div class="sl">⛽ 汽油</div></div>'
     +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--blue)">'+(tT.tickets||0)+'</div><div class="sl">✈️ 机票</div></div>'
     +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--green)">'+tVisited+'</div><div class="sl">📍 已点亮</div></div></div>';
-  h+='<div class="row between" style="margin-bottom:6px"><span class="small">'+(tT.pickedToday?"✅ 今日已点亮，明天继续":(canTravel?"⛽ 已领汽油，今日可点亮 1 处":"还差 "+goalLeft+" 题达标领汽油"))+'</span><b style="font-size:18px;color:var(--brand-d)">'+travelPct+'%</b></div>';
+  h+='<div class="row between" style="margin-bottom:6px"><span class="small">'+(tT.pickedToday?"✅ 今日已点亮，明天继续":(canTravel?"⛽ 已领汽油，今日可点亮 1 处":"还差 "+travelGoalLeft+" 题答对领汽油"))+'</span><b style="font-size:18px;color:var(--brand-d)">'+travelPct+'%</b></div>';
   h+='<div class="big-progress"><i style="width:'+travelPct+'%"></i></div>';
-  h+='<div class="tiny muted" style="margin:8px 0 10px">'+(tT.pickedToday?"今日足迹已记下啦，明天再来点亮新地点 🌍":(canTravel?"进度已满，出发去点亮新地点吧！":"完成每日目标领 1 桶汽油，就能去世界地图点亮新地点"))+'</div>';
+  h+='<div class="tiny muted" style="margin:8px 0 10px">'+(tT.pickedToday?"今日足迹已记下啦，明天再来点亮新地点 🌍":(canTravel?"进度已满，出发去点亮新地点吧！":"答对 "+goal+" 题领 1 桶汽油，就能去世界地图点亮新地点"))+'</div>';
   h+='<button class="btn '+(canTravel?"primary":"ghost")+' block" data-nav="world">'+(canTravel?"🗺️ 去旅行 →":"🗺️ 查看世界地图")+'</button></div>';
   /* 【4】两列并排：今日任务（并入每日目标进度）| 我的伙伴（食物 + 首页喂食） */
   h+='<div class="cols">';
@@ -3279,6 +3285,7 @@ function finishSession(timeout){
   if(!p.dailyGoalReached&&p.todayAnswered>=(p.dailyGoal||100)){
     checkDailyGoalReached();
   }
+  checkTravelGoalReached();   /* 旅行奖励独立判定：按今日答对题数，与每日达标互不依赖 */
   save();
   s.result={total:total,correct:correct,wrong:s.wrong,acc:acc,stars:stars,score:s.score,correctStars:correct,maxCombo:s.maxCombo,timeout:!!timeout,duration:Math.round((Date.now()-s.startAt)/1000),mode:s.mode};
   var newAch=checkAchievements();
@@ -3651,22 +3658,14 @@ var DEFAULT_PRIZES=[
   {id:"dp5",icon:"🧩",name:"乐高套装",cost:300,desc:"一套乐高玩具"}
 ];
 function checkDailyGoalReached(){
-  var p=S.profile,t=p.travel;
+  var p=S.profile;
   if(p.dailyGoalReached)return;
   if(p.todayAnswered<(p.dailyGoal||100))return;
   p.dailyGoalReached=true;
   p.food=(p.food||0)+2; /* 达标自动发放 2 份食物：首页「我的伙伴」直接喂食消耗，不再扣星星 */
   p.stars+=2;p.starsEarnedTotal+=2;p.todayStars=(p.todayStars||0)+2;
-  /* 每日达标：+1 桶汽油（点亮相邻地点） */
-  t.gas=(t.gas||0)+1;
-  /* 连续达标里程碑（今日计入）：3/7/14/30 天各额外 +1 机票 */
-  var curStreak=(p.streak||0)+1;
-  var streakBonus=[3,7,14,30].indexOf(curStreak)>=0;
-  /* 超额完成：今日答对超出每日目标 1.5 倍，额外 +1 机票 */
-  var overBonus=p.todayAnswered>=(p.dailyGoal||100)*1.5;
-  var tix=(streakBonus?1:0)+(overBonus?1:0);
-  if(tix>0)t.tickets=(t.tickets||0)+tix;
-  toast("🎯 今日达标！+2⭐ · 🍖 食物 +2 · ⛽ +1 汽油"+(tix>0?" · ✈️ +"+tix+" 机票":""),true);
+  /* 汽油/机票已拆到 checkTravelGoalReached()，按今日答对题数单独发放 */
+  toast("🎯 今日达标！+2⭐ · 🍖 食物 +2",true);
   save();updateHeader();
   checkDailyPrizeGrants();   /* 每日达标 +2⭐ 后补一次判定 */
   confetti(150);fireworks(3);halo();
@@ -3676,6 +3675,29 @@ function checkDailyGoalReached(){
   }else{
     setTimeout(function(){toast("🗺️ 去世界地图点亮新地点吧！",true)},300);
   }
+}
+/* 世界旅行达标奖励：只看今日答对题数，与每日目标（todayAnswered）完全解耦。
+   goalRewardDate 记录已发放日期；同一天重复调用不再发，跨天自动恢复可领。 */
+function checkTravelGoalReached(){
+  var p=S.profile;
+  if(!p)return false;
+  var t=p.travel;
+  if(!t){t=travelDefaults();p.travel=t}
+  var d=today();
+  if(t.goalRewardDate===d)return false;
+  var cor=(typeof p.todayCorrect==="number"&&isFinite(p.todayCorrect))?Math.max(0,Math.floor(p.todayCorrect)):0;
+  var goal=p.dailyGoal||100;
+  if(cor<goal)return false;
+  t.goalRewardDate=d;
+  t.gas=(t.gas||0)+1;                    /* 答对达标：+1 桶汽油（点亮相邻地点） */
+  var curStreak=(p.streak||0)+1;
+  var streakBonus=[3,7,14,30].indexOf(curStreak)>=0;
+  var overBonus=cor>=goal*1.5;           /* 超额完成：今日答对达目标 1.5 倍，额外 +1 机票 */
+  var tix=(streakBonus?1:0)+(overBonus?1:0);
+  if(tix>0)t.tickets=(t.tickets||0)+tix;
+  save();updateHeader();
+  toast("🗺️ 今日答对达标！⛽ +1 汽油"+(tix>0?" · ✈️ +"+tix+" 机票":""),true);
+  return true;
 }
 function drawBox(onClose){
   var p=S.profile;
