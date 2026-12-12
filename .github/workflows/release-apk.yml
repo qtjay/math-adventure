@@ -268,48 +268,60 @@ jobs:
         run: |
           chmod +x ./gradlew
           set +e
-          # GitHub 共享 runner 出口 IP 会被 Maven Central 长时间限流(429)，仅指数退避重试
-          # 曾出现连续 5 轮(~10 分钟)全部 429。这里注入 Gradle init script，把 Maven Central
-          # 依赖重定向到阿里云 public 镜像（与官方仓库内容一致、对 runner 出口不限流），
-          # google()/Android 依赖仍走 dl.google.com 不受影响。init script 不改工程文件、不改 APK。
+          # 依赖源两类故障：① GitHub 共享 runner 出口 IP 被 Maven Central 长时间限流(429)；
+          # ② 阿里云镜像自身偶发 502 Bad Gateway。Gradle 只在仓库返回 404 时才回退下一个，
+          # 遇到 429/502 会直接失败，所以「镜像+官方并列」不能自动兜底。
+          # 改为每轮重试交替切换主源：奇数轮镜像优先/官方兜底，偶数轮官方优先/镜像兜底，
+          # 配合 Gradle 缓存复用，任一源可用即可凑齐全部依赖。google() 始终保留(Android 依赖)。
+          # init script 不改工程文件、不改 APK 内容。
           mkdir -p "$HOME/.gradle"
-          cat > "$HOME/.gradle/init.gradle" <<'GRADLE_INIT'
+          ALIYUN='https://maven.aliyun.com/repository/public'
+          CENTRAL='https://repo.maven.apache.org/maven2'
+          write_init() {
+            cat > "$HOME/.gradle/init.gradle" <<GRADLE_INIT
           settingsEvaluated { settings ->
             settings.pluginManagement.repositories {
-              maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
-              maven { url 'https://maven.aliyun.com/repository/public' }
+              maven { url '${1}' }
               gradlePluginPortal()
               google()
+              maven { url '${2}' }
             }
             settings.dependencyResolutionManagement.repositories {
-              maven { url 'https://maven.aliyun.com/repository/public' }
+              maven { url '${1}' }
               google()
-              mavenCentral()
+              maven { url '${2}' }
             }
           }
           allprojects {
             repositories {
-              maven { url 'https://maven.aliyun.com/repository/public' }
+              maven { url '${1}' }
               google()
-              mavenCentral()
+              maven { url '${2}' }
             }
           }
           GRADLE_INIT
-          echo "::notice::已注入 Gradle 阿里云镜像 init script：$HOME/.gradle/init.gradle"
+          }
           # Capacitor 模板未配置 lint 基线，release 构建常因 lintVital 告警升级为错误而中断；
           # 纯 WebView 壳无需 lint，显式 -x 排除（Gradle 对不存在的 task 会忽略 -x，不报错）。
           # 同一 runner 内指数退避重试：已成功下载的依赖留在 Gradle 缓存，逐轮只补拉剩余项。
-          # 仅当日志命中 429 特征才重试，其它错误首轮即退出不掩盖真实问题。
+          # 仅当日志命中 429/5xx/网络瞬断才重试，其它真实编译错误首轮即退出不掩盖问题。
           rc=1
           for attempt in 1 2 3 4 5; do
-            echo "::notice::assembleRelease 第 $attempt/5 次尝试"
+            if [ $((attempt % 2)) -eq 1 ]; then
+              PRIMARY="$ALIYUN"; SECONDARY="$CENTRAL"; SRC="阿里云镜像优先/官方兜底"
+            else
+              PRIMARY="$CENTRAL"; SECONDARY="$ALIYUN"; SRC="官方优先/阿里云镜像兜底"
+            fi
+            write_init "$PRIMARY" "$SECONDARY"
+            echo "::notice::assembleRelease 第 $attempt/5 次尝试｜依赖源：$SRC"
             ./gradlew assembleRelease -x lint -x lintVitalRelease --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
             rc=${PIPESTATUS[0]}
             if [ "$rc" -eq 0 ]; then break; fi
-            if grep -Eq '429|Too Many Requests' /tmp/gradle.log; then
+            # 429 限流 / 5xx 镜像抖动 / 网络瞬断才重试；其它真实编译错误首轮即退出不掩盖问题
+            if grep -Eq '429|Too Many Requests|502|503|504|Bad Gateway|Connection reset|Could not GET' /tmp/gradle.log; then
               if [ "$attempt" -lt 5 ]; then
                 wait_sec=$((30 * attempt))
-                echo "::warning::检测到 Maven Central 429 限流，$wait_sec 秒后重试（Gradle 缓存复用已下载依赖）"
+                echo "::warning::检测到依赖源暂时不可用，$wait_sec 秒后切换主源重试（Gradle 缓存复用已下载依赖）"
                 sleep "$wait_sec"
                 continue
               fi
