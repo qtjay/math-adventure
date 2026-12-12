@@ -5,9 +5,9 @@
   rate=+0%、pitch=+0Hz、并发 4、重试 4 次、幂等（已存在且非空则跳过）。
 
 音色分配（拼接句内部统一；24 条原有场景语音本轮不重生成、manifest 保持原值）：
-  num_* / say_correct_is_* / say_half_* / say_ten_*  -> zh-CN-XiaoxiaoNeural
+  num_* / say_correct_is_* / say_half_* / say_ten_* / say_result_* -> zh-CN-XiaoxiaoNeural
 
-产出 54 个 mp3，并把这 4 个场景合并进 audio/manifest.json（保留原有 9 场景不动）：
+产出 58 个 mp3，并把这 5 个场景合并进 audio/manifest.json（保留原有 9 场景不动）：
   num_0..num_9          零 一 二 三 四 五 六 七 八 九
   num_10 十 / num_100 百 / num_1000 千 / num_yu 余 / num_wan 万
           （num_100 / num_1000 / num_wan 为纯兼容兜底素材，读法不引用）
@@ -18,16 +18,20 @@
   say_correct_is_1      正确答案是（无标点）
   say_half_1            已经做完一半啦，加油！
   say_ten_1             还剩十道题，冲刺啦！
+  say_result_score_1    本轮得分（结算播报，无标点）
+  say_result_unit_1     分
+  say_result_stars_1    获得
+  say_result_starunit_1 颗星星
 
 台词一律纯汉字、禁止任何 SSML 标签（edge_tts 会 escape(text)，<break> 会被当
-正文念出）；3 条 say_* 整句保留中文逗号/感叹号，靠标点产生自然停顿。
+正文念出）；两条进度句保留中文逗号/感叹号产生自然停顿，四条结算提示句纯汉字无标点。
 
 JS 侧由 numberToProsodyUnits() 把 0~99999 转成韵律单元文件名数组，
 speakSequence() 顺序播放（段间 90ms 气口）。
 
 用法：
   python scripts/gen_number_audio.py            # 生成并合并 manifest
-  python scripts/gen_number_audio.py --verify   # 只校验 54 个文件 + manifest 声明一致
+  python scripts/gen_number_audio.py --verify   # 只校验 58 个文件 + manifest 声明一致
 依赖：
   pip install edge-tts
 """
@@ -120,14 +124,20 @@ JOBS = [
     ("say_correct_is", "say_correct_is_1.mp3", "正确答案是", VOICE_CORRECT_IS),
     ("say_half", "say_half_1.mp3", "已经做完一半啦，加油！", VOICE_NUM),
     ("say_ten", "say_ten_1.mp3", "还剩十道题，冲刺啦！", VOICE_NUM),
+    # 结算播报提示句（纯汉字无标点，与 num_* 同声线，供 resultVoiceFiles 拼接）
+    ("say_result", "say_result_score_1.mp3", "本轮得分", VOICE_NUM),
+    ("say_result", "say_result_unit_1.mp3", "分", VOICE_NUM),
+    ("say_result", "say_result_stars_1.mp3", "获得", VOICE_NUM),
+    ("say_result", "say_result_starunit_1.mp3", "颗星星", VOICE_NUM),
 ]
 
-# merge_manifest() 只覆盖这 4 个 key；其余 9 个原有场景由 verify() 保护。
+# merge_manifest() 只覆盖这 5 个 key；其余 9 个原有场景由 verify() 保护。
 SCENE_VOICE = {
     "num": VOICE_NUM,
     "say_correct_is": VOICE_CORRECT_IS,
     "say_half": VOICE_NUM,
     "say_ten": VOICE_NUM,
+    "say_result": VOICE_NUM,
 }
 
 

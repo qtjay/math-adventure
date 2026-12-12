@@ -1087,7 +1087,10 @@ var NUMBER_VOICE={
   /* 纯兼容/兜底素材：登记在 manifest 中，但读法算法不得引用 */
   hundred:"num_100.mp3",thousand:"num_1000.mp3",wanUnit:"num_wan.mp3",
   yu:"num_yu.mp3",correctIs:"say_correct_is_1.mp3",
-  half:"say_half_1.mp3",tenLeft:"say_ten_1.mp3"
+  half:"say_half_1.mp3",tenLeft:"say_ten_1.mp3",
+  /* 结算播报提示句：say_result 场景，与 num_* 同声线，串行拼在数字读音前后 */
+  roundScore:"say_result_score_1.mp3",scoreUnit:"say_result_unit_1.mp3",
+  gotStars:"say_result_stars_1.mp3",starUnit:"say_result_starunit_1.mp3"
 };
 
 /* 纯函数：0~99999 的非负整数 -> 「数字+位权」韵律单元 mp3 文件名数组。
@@ -1134,6 +1137,17 @@ function answerVoiceFiles(q){
   var files=[NUMBER_VOICE.correctIs].concat(ans);
   if(q.remainder)files=files.concat([NUMBER_VOICE.yu],rem);
   return files;
+}
+/* 组装结算播报「本轮得分 X 分，获得 Y 颗星星」。X=百分制得分，Y=本轮答对题数；
+   两数任一非法/超范围则整句静默（不播半句）。prelude 为可选的完美/结束整句场景语音，
+   作为队列首段保留原有庆祝播报，全部经 speakSequence 串行，不与场景通道叠音。 */
+var RESULT_VOICE_DELAY=1200;
+function resultVoiceFiles(score,correctStars,prelude){
+  var V=NUMBER_VOICE;
+  var a=numberToProsodyUnits(score),b=numberToProsodyUnits(correctStars);
+  if(!a.length||!b.length)return [];
+  var files=(typeof prelude==="string"&&prelude)?[prelude]:[];
+  return files.concat([V.roundScore],a,[V.scoreUnit,V.gotStars],b,[V.starUnit]);
 }
 
 /* ---------- 默认状态 ---------- */
@@ -3266,12 +3280,21 @@ function finishSession(timeout){
     checkDailyGoalReached();
   }
   save();
-  s.result={total:total,correct:correct,wrong:s.wrong,acc:acc,stars:stars,score:s.score,maxCombo:s.maxCombo,timeout:!!timeout,duration:Math.round((Date.now()-s.startAt)/1000),mode:s.mode};
+  s.result={total:total,correct:correct,wrong:s.wrong,acc:acc,stars:stars,score:s.score,correctStars:correct,maxCombo:s.maxCombo,timeout:!!timeout,duration:Math.round((Date.now()-s.startAt)/1000),mode:s.mode};
   var newAch=checkAchievements();
   s.result.newAch=newAch;
   SFX.finish();
   if(stars>=2&&!S.profile.focusMode)confetti(stars===3?110:70);
-  if(stars>=2)speak(stars===3?"perfect":"end");
+  /* 结算播报：原完美/结束整句改为队列首段（仍保留），尾随「本轮得分 X 分，获得 Y 颗星星」。
+     只改调用点，speak()/speakSequence()/stopSequence() 的播放链路逐字不动。 */
+  var prelude="";
+  if(stars>=2){
+    var pf=AUDIO_MAP[stars===3?"perfect":"end"];
+    if(pf&&pf.length)prelude=pf[rnd(0,pf.length-1)];
+  }
+  var rv=resultVoiceFiles(acc,correct,prelude);
+  if(rv.length)speakSequence(rv,RESULT_VOICE_DELAY);
+  else if(stars>=2)speak(stars===3?"perfect":"end");
   curPage="result";renderNav();
   $("#view").innerHTML='<div class="page">'+VIEWS.result()+"</div>";
   BIND.result();updateHeader();
@@ -3282,7 +3305,8 @@ VIEWS_result=function(){
   var r=SESSION.result,tag=r.mode==="review"?"错题复习":"练习完成";
   var h='<div class="result-hero" style="margin-bottom:14px"><div class="tag y">'+tag+"</div>"
     +'<div class="stars">'+"★".repeat(r.stars)+'<span class="off">'+"★".repeat(3-r.stars)+"</span></div>"
-    +'<div class="big-score">+'+r.score+'</div><div class="tiny muted">本轮得分</div>'
+    +'<div class="big-score">'+r.acc+' 分</div><div class="tiny muted">本轮得分</div>'
+    +'<div class="tiny" style="margin-top:8px;color:#A47400">🌟 本轮获得星星 '+((typeof r.correctStars==="number"&&isFinite(r.correctStars))?Math.floor(r.correctStars):0)+' 颗</div>'
     +'<div class="row" style="justify-content:center;gap:22px;margin-top:16px">'
     +rStat(r.correct+"/"+r.total,"答对","--green")+rStat(r.acc+"%","正确率","--blue")+rStat("🔥"+r.maxCombo,"最高连击","--purple")+rStat(r.duration+"s","用时","--ink-2")+"</div></div>";
   if(r.timeout)h+='<div class="card tight" style="background:var(--yellow-l);border-color:var(--yellow)">⏰ 时间到啦，已自动结算本轮</div>';

@@ -33,10 +33,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUDIO = os.path.join(ROOT, "audio")
 
-# 应存在的 mp3 数量：24 个原有场景语音 + 54 个数字韵律单元/提示句素材
-EXPECTED_MP3_COUNT = 78
+# 应存在的 mp3 数量：24 个原有场景语音 + 58 个数字韵律单元/提示句素材
+EXPECTED_MP3_COUNT = 82
 # 历史基线：原 41 个 edge-tts mp3 的实测总时长。仅供 --verify 汇总里估算
-# 「节省秒数」的展示，属非阻塞提示，不参与任何校验判定；素材扩到 78 个后该
+# 「节省秒数」的展示，属非阻塞提示，不参与任何校验判定；素材扩到 82 个后该
 # 数字已不具可比性，可用 --baseline-total 覆盖为实测值。
 DEFAULT_BASELINE_TOTAL = 94.14
 
@@ -268,7 +268,7 @@ def run_verify(exe, baseline_total):
            baseline_total, saved))
     # 非阻塞提示：基线是旧 41 素材的历史值，展示用，不参与任何判定。
     print("注：基线(%.2fs)为旧 41 素材历史实测值，仅供估算展示；"
-          "78 素材可用 --baseline-total 覆盖，不影响 VERIFY 判定。" % baseline_total)
+          "82 素材可用 --baseline-total 覆盖，不影响 VERIFY 判定。" % baseline_total)
     if errors:
         print("VERIFY_FAILED:")
         for e in errors:

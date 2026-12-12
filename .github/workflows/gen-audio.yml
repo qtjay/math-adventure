@@ -41,7 +41,7 @@ jobs:
         if: ${{ inputs.force == 'true' }}
         run: |
           set -euo pipefail
-          # 54 条数字/提示句素材全部以 num_ / say_ 开头，此通配已全覆盖；
+          # 58 条数字/提示句素材全部以 num_ / say_ 开头，此通配已全覆盖；
           # 24 个原有场景语音不受影响，保留由 trim 幂等跳过。
           rm -f audio/num_*.mp3 audio/say_*.mp3
           echo "已清除旧 num_*/say_* 素材"
@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: number-audio
-          # 完整收录 78 个 mp3（24 个场景语音 + 54 个数字/提示句素材）与 manifest
+          # 完整收录 82 个 mp3（24 个场景语音 + 58 个数字/提示句素材）与 manifest
           path: audio/
           if-no-files-found: error
           retention-days: 30
