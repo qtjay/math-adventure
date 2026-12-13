@@ -2409,7 +2409,7 @@ function genQuestions(cond,count){
 /* ---------- 自定义出题：解析求值纯函数组（严格从左到右，无优先级、无括号） ----------
    纯函数只读参数、无 DOM / 全局状态依赖，挂到 window.__customQuiz 供 jsdom 单测。 */
 var CUSTOM_MAX_NUM=99999;
-var CUSTOM_MAX_LINES=50;
+var CUSTOM_MAX_LINES=200;
 var CUSTOM_ILLEGAL_MSG="只能输入数字和 + - × ÷（也支持 * / x），答案由系统自动计算，不要填等号和结果";
 var CUSTOM_ENDS_MSG="算式要以数字开头和结尾，如 12+8";
 var CUSTOM_CONSEC_MSG="不能连续写运算符，如 12++3";
@@ -2492,7 +2492,7 @@ function parseCustomExpression(line,lineNo){
     _mistakeKey:"custom|"+expr};
   return {ok:true,expr:expr,q:q,error:""};
 }
-/* 批量校验：空行忽略；一次性汇总全部错误行；题量上限 50 */
+/* 批量校验：空行忽略；一次性汇总全部错误行；题量上限 200 */
 function validateCustomLines(text){
   var raw=String(text==null?"":text),effective=[],questions=[],expressions=[],errors=[];
   raw.split(/\r\n|\r|\n/).forEach(function(line,idx){
@@ -2500,7 +2500,7 @@ function validateCustomLines(text){
     effective.push({line:line,no:idx+1});
   });
   if(!effective.length)return {ok:false,questions:[],expressions:[],errors:["请至少输入一行算式"],count:0};
-  if(effective.length>CUSTOM_MAX_LINES)errors.push("最多 50 题，当前 "+effective.length+" 题，请删减后再保存");
+  if(effective.length>CUSTOM_MAX_LINES)errors.push("最多 "+CUSTOM_MAX_LINES+" 题，当前 "+effective.length+" 题，请删减后再保存");
   effective.forEach(function(item){
     var r=parseCustomExpression(item.line,item.no);
     if(r.ok){questions.push(r.q);expressions.push(r.expr)}
@@ -3008,9 +3008,9 @@ VIEWS_setup=function(opts){
     +'<div class="row wrap" style="gap:8px;margin-bottom:8px"><input type="text" id="planName" placeholder="给这套条件起个名字" maxlength="16" value="'+(isEditing?esc(ep.name):"")+'"><button class="btn sm blue" data-act="'+(isEditing?"updatePlan":"savePlan")+'">'+(isEditing?"更新方案":"保存方案")+'</button>'
     +(isEditing?'<button class="btn sm ghost" data-act="cancelPlanEdit">取消编辑</button>':'')
     +'</div>'
-    +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由上方自定义算式卡中的有效行数决定，最多 50 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
+    +(isCustom?'<div class="divider"></div><div class="tiny muted">题量由上方自定义算式卡中的有效行数决定，最多 '+CUSTOM_MAX_LINES+' 题（当前 '+draftInfo.count+' 题）；自定义模式固定不限时</div>'
       :'<div class="divider"></div><div class="label">单次题量：<b id="cntLabel">'+c.count+'</b> 题</div>'
-       +'<input type="range" id="cCount" min="5" max="40" step="5" value="'+c.count+'">')
+       +'<input type="range" id="cCount" min="5" max="200" step="5" value="'+c.count+'">')
     /* 编辑态隐藏「同时设为默认」复选框：更新只覆盖该方案，defaultPlanId 保持不变，避免语义混淆 */
     +(isEditing
       ?'<div class="tiny muted" style="margin:8px 0">'+(S.defaultPlanId===ep.id?'⭐ 该方案是当前默认方案，更新后首页「开始练习」直接套用新条件':'更新只覆盖这个方案，不改变默认方案设置')+'</div>'
@@ -3031,7 +3031,7 @@ VIEWS_setup=function(opts){
       +'<div id="customKeyboard" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:100%;box-sizing:border-box">'
       +customKbKeys.map(function(k){return '<button type="button" class="'+k[2]+'" data-kb="'+k[0]+'" style="min-width:0;min-height:50px;padding:0 4px'+(k[3]?';'+k[3]:'')+'">'+k[1]+'</button>'}).join("")
       +'</div>'
-      +'<div class="row wrap" style="gap:8px;align-items:center;margin-top:8px"><button class="btn sm blue" id="btnValidateCustom">🔍 校验算式</button><span class="tiny muted" id="customCount">共 '+draftInfo.count+' 题（最多 50）</span></div>'
+      +'<div class="row wrap" style="gap:8px;align-items:center;margin-top:8px"><button class="btn sm blue" id="btnValidateCustom">🔍 校验算式</button><span class="tiny muted" id="customCount">共 '+draftInfo.count+' 题（最多 '+CUSTOM_MAX_LINES+'）</span></div>'
       +'<div id="customFeedback" class="tiny" style="margin-top:8px"></div></div>';
   }
   if(!isCustom){
@@ -3081,7 +3081,7 @@ VIEWS_setup=function(opts){
     +'<button class="opt'+(c.qtype==="input"?" on":"")+'" data-qt="input">⌨️ 输入答案</button>'
     +'<button class="opt'+(c.qtype==="choice"?" on":"")+'" data-qt="choice">🔘 四选一</button></div>';
   h+='<div class="divider"></div><div class="label">限时</div><div class="opts" id="timeOpts">'
-    +[[0,"不限时"],[60,"1 分钟"],[180,"3 分钟"],[300,"5 分钟"],[600,"10 分钟"]].map(function(t){return '<button class="opt'+(c.timeLimit===t[0]?" on":"")+'" data-time="'+t[0]+'" style="font-size:12px">'+t[1]+"</button>"}).join("")+"</div></div>";
+    +[[0,"不限时"],[60,"1 分钟"],[180,"3 分钟"],[300,"5 分钟"],[600,"10 分钟"],[1200,"20 分钟"]].map(function(t){return '<button class="opt'+(c.timeLimit===t[0]?" on":"")+'" data-time="'+t[0]+'" style="font-size:12px">'+t[1]+"</button>"}).join("")+"</div></div>";
   /* 第17期：「趣味与鼓励」卡已移入家长后台「显示与声音」卡 */
   h+='</div></div>';
   }
@@ -4614,7 +4614,7 @@ BIND.setup=function(){
       window._customDraft=this.value;
       if(S.lastCondition)S.lastCondition.qStartText=this.value;
       var v=validateCustomLines(this.value),cnt=$("#customCount");
-      if(cnt)cnt.textContent="共 "+v.count+" 题（最多 50）";
+      if(cnt)cnt.textContent="共 "+v.count+" 题（最多 "+CUSTOM_MAX_LINES+"）";
       renderCustomFeedback(v);
     };
     ta.onchange=ta.oninput;
