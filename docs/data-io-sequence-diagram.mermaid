@@ -1,0 +1,93 @@
+%% 算术大冒险 · 数据导入导出增量 —— 时序图（三条主链路，增量专属）
+%% 链路 A：导出（Web 下载 / Native 落盘+分享）
+sequenceDiagram
+    actor P as 家长
+    participant UI as 家长后台 data tab
+    participant EB as exportBackup
+    participant EN as buildEnvelope/fnv1a32(纯)
+    participant W as exportWeb
+    participant N as exportNative
+    participant FS as Capacitor.Plugins.Filesystem
+    participant SH as Capacitor.Plugins.Share
+    P->>UI: 进入家长后台(PIN)→💾数据→点「下载备份文件」
+    UI->>EB: exportBackup()
+    EB->>EN: buildEnvelope(S)（含 parentPin + checksum）
+    EN-->>EB: envelope 对象
+    EB->>EB: JSON.stringify → jsonText；filename=backupFilename()
+    alt IS_NATIVE 且插件可用
+        EB->>N: exportNative(jsonText,filename)
+        N->>FS: writeFile(path,directory:'CACHE',encoding:'utf8')
+        FS-->>N: {uri}
+        N->>SH: share({files:[uri],title,dialogTitle})
+        SH-->>N: 系统分享面板已弹出
+        N-->>EB: {ok:true,uri}
+        EB-->>UI: toast「备份已保存到分享面板 ✅」
+    else Native 插件缺失/异常
+        N-->>EB: {ok:false,fallback:true}
+        EB->>UI: showCopyFallback(jsonText,filename)
+        UI-->>P: 只读全文 textarea + 复制按钮
+    else Web (trial/preview/PWA)
+        EB->>W: exportWeb(jsonText,filename)
+        W->>W: Blob + createObjectURL + <a download> click
+        W-->>EB: 已触发下载
+        EB-->>UI: toast「备份已开始下载 ✅」
+        UI-->>P: 浏览器下载 .json
+    end
+
+%% ============================================================
+%% 链路 B：覆盖导入（备份→确认→校验→normalize→写盘→回首页）
+sequenceDiagram
+    actor P as 家长
+    participant UI as data tab 导入卡
+    participant H as handleImportFile/runImport
+    participant V as validateImport(纯)
+    participant B as backupCurrent
+    participant C as confirmImport
+    participant A as applyImport
+    participant LS as localStorage
+    P->>UI: 点「选择 JSON 文件」或粘贴文本
+    UI->>H: handleImportFile(file) / runImport(text,name)
+    H->>H: 读前查 file.size>10MB → 拒绝(R5)
+    H->>H: FileReader.readAsText(UTF-8)
+    H->>V: validateImport(text,{fileName,fileSizeMB})
+    V->>V: R1解析→R2顶层→R3format→R4version→R6data→R7结构→R9 checksum(原始data)→R8 sanitizeDeep→R10 normalizeState
+    alt 任一校验失败
+        V-->>UI: {ok:false,errorCode,error}
+        UI-->>P: 反馈区红字「❌ + 文案」，当前 S/LS 零改动
+    else 校验通过
+        V-->>H: {ok:true,candidate,summary,notices,meta}
+        H->>B: backupCurrent()
+        B->>B: buildEnvelope(当前 S) → Web下载/Native落盘分享(best-effort)
+        B-->>H: {ok,filename}
+        H->>C: confirmImport(result,sourceName,backupInfo)
+        C-->>P: 确认modal(风险+文件名+exportedAt+摘要+备份状态+[取消][确认覆盖])
+        alt 点「取消」
+            P->>C: 取消
+            C-->>UI: 关闭，不写盘
+        else 点「确认覆盖」(Q4首版不叠PIN)
+            P->>C: 确认覆盖
+            C->>A: applyImport(candidate)
+            A->>LS: setItem(KEY, JSON.stringify(candidate))
+            A->>A: S=candidate → go('home')(刷新头部+首页)
+            A-->>P: toast「导入成功，数据已恢复 ✅」
+        end
+    end
+
+%% ============================================================
+%% 链路 C：校验失败 → 零破坏反馈
+sequenceDiagram
+    actor P as 家长
+    participant UI as data tab 导入卡
+    participant V as validateImport
+    participant LS as localStorage
+    participant App as 内存 S
+    P->>UI: 导入损坏/恶意文件
+    UI->>V: validateImport(text,ctx)
+    V->>V: 命中 R1~R10 任一条
+    V-->>UI: {ok:false,errorCode:'Rn',error:固定文案}
+    Note over UI: 反馈区红字文案，不回显原始内容(全 esc)
+    Note over LS,App: 全程未 setItem / 未改 S / 未调 save
+    UI-->>P: 「❌ + 文案」，可重新选择文件
+    P->>App: 刷新页面
+    App->>LS: load() 读到原始存档
+    LS-->>App: 昵称/记录/存储内容与操作前完全一致（A14）

@@ -1,0 +1,107 @@
+%% 算术大冒险 · 数据导入导出增量 —— 类图（增量专属，不覆盖基线 class-diagram.mermaid）
+classDiagram
+    class AppState {
+        +object profile "含 nickname/parentPin/travel/prizes/dailyPrizes/shopPrices/reviewInPractice"
+        +object[] records
+        +object[] mistakes
+        +object[] plans
+        +string defaultPlanId
+        +object lastCondition
+        +number createdAt
+    }
+    class BackupEnvelope {
+        +string format "math-adventure-backup"
+        +number version "1"
+        +string exportedAt "ISO8601 UTC"
+        +string appVersion "appVersionLabel()"
+        +string checksum "FNV-1a 32 hex"
+        +AppState data
+    }
+    class ImportResult {
+        +boolean ok
+        +string error
+        +string errorCode "R1..R10"
+        +AppState candidate
+        +ImportSummary summary
+        +SanitizeStats notices
+        +ImportMeta meta
+    }
+    class ImportSummary {
+        +string nickname
+        +number planCount
+        +number mistakeCount
+        +number recordCount
+    }
+    class SanitizeStats {
+        +number dangerousKeys
+        +number truncatedStrings
+        +number skippedElements
+        +number fixedFields
+        +boolean pinReset
+    }
+    class ImportMeta {
+        +string fileName
+        +string exportedAt
+        +number sizeMB
+    }
+    class DataIOPure {
+        <<module window.__dataIO>>
+        +normalizeState(o) AppState
+        +fnv1a32(s) string
+        +envelopeChecksum(data) string
+        +backupFilename(d) string
+        +buildEnvelope(data) BackupEnvelope
+        +sanitizeDeep(v, stats) object
+        +validateImport(text, ctx) ImportResult
+    }
+    class ExportAdapter {
+        <<module index.html>>
+        +nativePlugin(name) object
+        +exportWeb(jsonText, filename) void
+        +exportNative(jsonText, filename) Promise
+        +showCopyFallback(jsonText, filename) void
+        +exportBackup() Promise
+        +backupCurrent() Promise
+    }
+    class ImportOrchestrator {
+        <<module index.html>>
+        +handleImportFile(file) void
+        +runImport(text, sourceName) void
+        +confirmImport(result, sourceName, backupInfo) void
+        +applyImport(candidate) void
+    }
+    class ParentDataUI {
+        <<module index.html>>
+        +dataTabHtml() string
+        +bindDataTab() void
+    }
+    class CapacitorFilesystem {
+        <<external @capacitor/filesystem>>
+        +writeFile(opts) Promise~uri~
+    }
+    class CapacitorShare {
+        <<external @capacitor/share>>
+        +share(opts) Promise
+    }
+    class LocalStorage {
+        <<browser>>
+        +setItem(key, value) void
+        +getItem(key) string
+    }
+
+    BackupEnvelope "1" *-- "1" AppState : data 完整 S
+    DataIOPure ..> BackupEnvelope : 产出 buildEnvelope
+    DataIOPure ..> ImportResult : 产出 validateImport
+    DataIOPure ..> AppState : normalizeState / sanitizeDeep
+    ImportResult "1" *-- "1" ImportSummary : 摘要
+    ImportResult "1" *-- "1" SanitizeStats : 净化计数
+    ImportResult "1" *-- "1" ImportMeta : 元信息
+    ImportResult "1" --> "0..1" AppState : candidate(未写盘)
+    ExportAdapter ..> DataIOPure : 用 buildEnvelope/backupFilename
+    ExportAdapter ..> CapacitorFilesystem : Native writeFile
+    ExportAdapter ..> CapacitorShare : Native share
+    ImportOrchestrator ..> DataIOPure : 用 validateImport
+    ImportOrchestrator ..> ExportAdapter : 用 backupCurrent
+    ImportOrchestrator ..> LocalStorage : 校验通过后写盘
+    ParentDataUI ..> ImportOrchestrator : 绑定触发
+    ParentDataUI ..> ExportAdapter : 绑定触发

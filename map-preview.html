@@ -1176,81 +1176,88 @@ function defaults(){
   };
 }
 var S;
+/* normalizeState(o)：从 load() 抽出的纯函数——只做「构造 S + 迁移」，
+   不 rollDate / 不 save / 不碰 localStorage / 不改全局 S。老 load() 的迁移逻辑逐字复制，
+   仅把全局 S 换成局部 s、去掉末尾 rollDate()。导入校验复用本函数保证迁移口径一致。 */
+function normalizeState(o){
+  var d=defaults(),s;
+  s={profile:Object.assign({},d.profile,o.profile||{}),
+     records:o.records||[],mistakes:o.mistakes||[],plans:o.plans||[],
+     defaultPlanId:o.defaultPlanId||null,
+     lastCondition:o.lastCondition||null,createdAt:o.createdAt||Date.now()};
+  s.profile.opCorrect=Object.assign({"+":0,"-":0,"×":0,"÷":0},s.profile.opCorrect||{});
+  if(!s.profile.inventory||typeof s.profile.inventory!=="object")s.profile.inventory={};
+  s.profile.travel=migrateTravel(o.profile&&o.profile.travel);
+  /* 老存档兼容：奖品补 baseStars=0，等价于原来的累计星门槛 */
+  var oldPrizes=Array.isArray(s.profile.prizes)?s.profile.prizes:[];
+  s.profile.prizes=oldPrizes.filter(function(pr){return pr&&typeof pr==="object"});
+  s.profile.prizes.forEach(function(pr,i){
+    if(!pr.id)pr.id="prize_legacy_"+i;
+    pr.cost=prizeCost(pr);
+    pr.baseStars=prizeBase(pr);
+  });
+  s.profile.pendingRedeems=Array.isArray(s.profile.pendingRedeems)?s.profile.pendingRedeems:[];
+  /* 家长自定义价格：只保留合法覆盖值，未覆盖的回退默认价。
+     第27期：SHOP 默认价整体 ×10，老存档里家长设置过的价格也要同步 ×10，
+     否则相对默认价会缩水 10 倍。用 profile.shopPricesScaled 做一次性标记，
+     只看「原始存档」里的标记（不看 defaults 合并后的值），保证：
+     ① 老存档只迁移一次，重复 load 不再膨胀；
+     ② 全新安装 defaults() 自带 true，用户新设的价格不会被误乘 10。 */
+  var rawProfile=(o.profile&&typeof o.profile==="object")?o.profile:{};
+  var rawPrices=(s.profile.shopPrices&&typeof s.profile.shopPrices==="object")?s.profile.shopPrices:{};
+  if(rawProfile.shopPricesScaled!==true){
+    var scaledPrices={};
+    SHOP.forEach(function(it){
+      var v=rawPrices[it.id],n=parseInt(v,10);
+      /* 老存档的自定义价历史上被清洗到 1-999，故迁移时仍以 999 为合法性上界；
+         乘 10 后 clamp 到新的 SHOP_PRICE_MAX（9999）。这一处 999 是「旧上限」而非新上限。 */
+      if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=999){
+        scaledPrices[it.id]=clamp(n*10,1,SHOP_PRICE_MAX);
+      }
+    });
+    s.profile.shopPrices=scaledPrices;
+  }
+  s.profile.shopPricesScaled=true;
+  var cleanPrices={};
+  SHOP.forEach(function(it){
+    var v=s.profile.shopPrices[it.id],n=parseInt(v,10);
+    if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=SHOP_PRICE_MAX)cleanPrices[it.id]=n;
+  });
+  s.profile.shopPrices=cleanPrices;
+  /* 达标提醒去重表：老存档补空对象 */
+  var rn=s.profile.redeemNotified;
+  s.profile.redeemNotified=(rn&&typeof rn==="object"&&!Array.isArray(rn))?rn:{};
+  /* 每日实物奖品（当日星制）：老存档补空数组 / 空映射，过滤非法项并补齐字段。
+     id 统一收敛到 "dp_" 前缀，避免与累计奖品 DEFAULT_PRIZES 的 dp1..dp5 撞名。 */
+  var rawDaily=Array.isArray(s.profile.dailyPrizes)?s.profile.dailyPrizes:[];
+  var dailyIds={};
+  s.profile.dailyPrizes=rawDaily.filter(function(dp){return dp&&typeof dp==="object"}).map(function(dp,i){
+    var id=String(dp.id||"").trim();
+    if(!id)id="dp_legacy_"+i;
+    else if(id.indexOf("dp_")!==0)id="dp_"+id;
+    if(dailyIds[id])id=id+"_"+i;
+    dailyIds[id]=true;
+    return {id:id,icon:String(dp.icon||"🎁"),name:String(dp.name||"每日奖品"),
+      desc:String(dp.desc||""),needStars:normalizeNeedStars(dp.needStars),
+      lastGrantedDate:(typeof dp.lastGrantedDate==="string")?dp.lastGrantedDate:""};
+  });
+  var rawGranted=s.profile.dailyPrizeGranted,cleanGranted={};
+  if(rawGranted&&typeof rawGranted==="object"&&!Array.isArray(rawGranted)){
+    Object.keys(rawGranted).forEach(function(k){
+      if(dailyIds[k]&&typeof rawGranted[k]==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(rawGranted[k]))cleanGranted[k]=rawGranted[k];
+    });
+  }
+  s.profile.dailyPrizeGranted=cleanGranted;
+  s.profile.streakShield=s.profile.streakShield!=null?s.profile.streakShield:1;
+  /* 食物份数：老存档补 0；脏数据（非数字 / 负数 / NaN / 无穷）一律安全归 0 */
+  s.profile.food=(typeof s.profile.food==="number"&&isFinite(s.profile.food)&&s.profile.food>=0)?Math.floor(s.profile.food):0;
+  return s;
+}
 function load(){
   try{
     var raw=localStorage.getItem(KEY);
     if(!raw){S=defaults();save();return}
-    var o=JSON.parse(raw),d=defaults();
-    S={profile:Object.assign({},d.profile,o.profile||{}),
-       records:o.records||[],mistakes:o.mistakes||[],plans:o.plans||[],
-       defaultPlanId:o.defaultPlanId||null,
-       lastCondition:o.lastCondition||null,createdAt:o.createdAt||Date.now()};
-    S.profile.opCorrect=Object.assign({"+":0,"-":0,"×":0,"÷":0},S.profile.opCorrect||{});
-    if(!S.profile.inventory||typeof S.profile.inventory!=="object")S.profile.inventory={};
-    S.profile.travel=migrateTravel(o.profile&&o.profile.travel);
-    /* 老存档兼容：奖品补 baseStars=0，等价于原来的累计星门槛 */
-    var oldPrizes=Array.isArray(S.profile.prizes)?S.profile.prizes:[];
-    S.profile.prizes=oldPrizes.filter(function(pr){return pr&&typeof pr==="object"});
-    S.profile.prizes.forEach(function(pr,i){
-      if(!pr.id)pr.id="prize_legacy_"+i;
-      pr.cost=prizeCost(pr);
-      pr.baseStars=prizeBase(pr);
-    });
-    S.profile.pendingRedeems=Array.isArray(S.profile.pendingRedeems)?S.profile.pendingRedeems:[];
-    /* 家长自定义价格：只保留合法覆盖值，未覆盖的回退默认价。
-       第27期：SHOP 默认价整体 ×10，老存档里家长设置过的价格也要同步 ×10，
-       否则相对默认价会缩水 10 倍。用 profile.shopPricesScaled 做一次性标记，
-       只看「原始存档」里的标记（不看 defaults 合并后的值），保证：
-       ① 老存档只迁移一次，重复 load 不再膨胀；
-       ② 全新安装 defaults() 自带 true，用户新设的价格不会被误乘 10。 */
-    var rawProfile=(o.profile&&typeof o.profile==="object")?o.profile:{};
-    var rawPrices=(S.profile.shopPrices&&typeof S.profile.shopPrices==="object")?S.profile.shopPrices:{};
-    if(rawProfile.shopPricesScaled!==true){
-      var scaledPrices={};
-      SHOP.forEach(function(it){
-        var v=rawPrices[it.id],n=parseInt(v,10);
-        /* 老存档的自定义价历史上被清洗到 1-999，故迁移时仍以 999 为合法性上界；
-           乘 10 后 clamp 到新的 SHOP_PRICE_MAX（9999）。这一处 999 是「旧上限」而非新上限。 */
-        if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=999){
-          scaledPrices[it.id]=clamp(n*10,1,SHOP_PRICE_MAX);
-        }
-      });
-      S.profile.shopPrices=scaledPrices;
-    }
-    S.profile.shopPricesScaled=true;
-    var cleanPrices={};
-    SHOP.forEach(function(it){
-      var v=S.profile.shopPrices[it.id],n=parseInt(v,10);
-      if((typeof v==="number"||typeof v==="string")&&!isNaN(n)&&n>=1&&n<=SHOP_PRICE_MAX)cleanPrices[it.id]=n;
-    });
-    S.profile.shopPrices=cleanPrices;
-    /* 达标提醒去重表：老存档补空对象 */
-    var rn=S.profile.redeemNotified;
-    S.profile.redeemNotified=(rn&&typeof rn==="object"&&!Array.isArray(rn))?rn:{};
-    /* 每日实物奖品（当日星制）：老存档补空数组 / 空映射，过滤非法项并补齐字段。
-       id 统一收敛到 "dp_" 前缀，避免与累计奖品 DEFAULT_PRIZES 的 dp1..dp5 撞名。 */
-    var rawDaily=Array.isArray(S.profile.dailyPrizes)?S.profile.dailyPrizes:[];
-    var dailyIds={};
-    S.profile.dailyPrizes=rawDaily.filter(function(dp){return dp&&typeof dp==="object"}).map(function(dp,i){
-      var id=String(dp.id||"").trim();
-      if(!id)id="dp_legacy_"+i;
-      else if(id.indexOf("dp_")!==0)id="dp_"+id;
-      if(dailyIds[id])id=id+"_"+i;
-      dailyIds[id]=true;
-      return {id:id,icon:String(dp.icon||"🎁"),name:String(dp.name||"每日奖品"),
-        desc:String(dp.desc||""),needStars:normalizeNeedStars(dp.needStars),
-        lastGrantedDate:(typeof dp.lastGrantedDate==="string")?dp.lastGrantedDate:""};
-    });
-    var rawGranted=S.profile.dailyPrizeGranted,cleanGranted={};
-    if(rawGranted&&typeof rawGranted==="object"&&!Array.isArray(rawGranted)){
-      Object.keys(rawGranted).forEach(function(k){
-        if(dailyIds[k]&&typeof rawGranted[k]==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(rawGranted[k]))cleanGranted[k]=rawGranted[k];
-      });
-    }
-    S.profile.dailyPrizeGranted=cleanGranted;
-    S.profile.streakShield=S.profile.streakShield!=null?S.profile.streakShield:1;
-    /* 食物份数：老存档补 0；脏数据（非数字 / 负数 / NaN / 无穷）一律安全归 0 */
-    S.profile.food=(typeof S.profile.food==="number"&&isFinite(S.profile.food)&&S.profile.food>=0)?Math.floor(S.profile.food):0;
+    S=normalizeState(JSON.parse(raw));
     rollDate();
   }catch(e){S=defaults();save()}
 }
@@ -4207,6 +4214,307 @@ function rejectRedeem(id){
   save();showParentPanel({keepScroll:true});
 }
 
+/* ==================== 数据导入导出（增量）====================
+   分层：纯函数层（信封/校验/迁移复用）→ 导出适配层（Web Blob / Native 插件 + 复制兜底）
+        → 覆盖编排层（校验→备份→二次确认→写盘）→ UI 层（家长后台 data tab）。
+   纯函数挂 window.__dataIO 供 QA 用 jsdom 直接单测；本段全部位于启动行之前。 */
+
+/* ---------- 纯函数层 ---------- */
+/* R5 文案：文件过大（X MB），备份文件不能超过 10 MB */
+function tooLargeText(sizeMB){
+  return "文件过大（"+(Math.round(sizeMB*10)/10)+" MB），备份文件不能超过 10 MB";
+}
+/* FNV-1a 32 位 hex：h=0x811c9dc5; h=Math.imul(h^c,0x01000193)>>>0，输出 8 位小写 hex。
+   用 Math.imul 做 32 位乘法，避免 JS 双精度在 h 接近 2^32 时丢低位（Q-D2）。 */
+function fnv1a32(s){
+  var h=0x811c9dc5;
+  for(var i=0;i<s.length;i++){h=Math.imul(h^s.charCodeAt(i),0x01000193)>>>0}
+  return ("00000000"+h.toString(16)).slice(-8);
+}
+function envelopeChecksum(data){return fnv1a32(JSON.stringify(data))}
+/* 备份文件名：math-adventure-backup-YYYYMMDD-HHmm.json（本地时间） */
+function backupFilename(d){
+  d=d||new Date();
+  return "math-adventure-backup-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())
+    +"-"+pad(d.getHours())+pad(d.getMinutes())+".json";
+}
+function buildEnvelope(data){
+  return {format:"math-adventure-backup",version:1,exportedAt:new Date().toISOString(),
+    appVersion:appVersionLabel(),checksum:envelopeChecksum(data),data:data};
+}
+/* 递归净化：危险键剔除、字符串 >2000 截断、非有限数归零；返回新对象，不改入参。
+   计数累加到 stats（Q6 / R8）。JSON.parse 结果无循环引用，无需 seen 集。 */
+function sanitizeDeep(v,stats){
+  stats=stats||{dangerousKeys:0,truncatedStrings:0,skippedElements:0,fixedFields:0,pinReset:false};
+  if(typeof v==="string"){
+    if(v.length>2000){stats.truncatedStrings++;return v.slice(0,2000)}
+    return v;
+  }
+  if(typeof v==="number"){
+    if(!isFinite(v)){stats.fixedFields++;return 0}
+    return v;
+  }
+  if(Array.isArray(v))return v.map(function(x){return sanitizeDeep(x,stats)});
+  if(v&&typeof v==="object"){
+    var out={};
+    Object.keys(v).forEach(function(k){
+      if(k==="__proto__"||k==="constructor"||k==="prototype"){stats.dangerousKeys++;return}
+      out[k]=sanitizeDeep(v[k],stats);
+    });
+    return out;
+  }
+  return v;
+}
+function formatExportTime(s){
+  var d=new Date(s);
+  if(isNaN(d.getTime()))return "";
+  return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+" "+pad(d.getHours())+":"+pad(d.getMinutes());
+}
+/* validateImport(text,ctx)：R1~R10 统一校验管线（文件/粘贴文本共用）。
+   实现顺序 R5a→R1→R2→R3→R4→R6→R7→R9→R8→R10（Q-D1：R9 在 R8 前，对原始 data 校验）。
+   全程内存，不写 localStorage / 不改全局 S；错误文案全为固定字符串，不回显文件内容。 */
+function validateImport(text,ctx){
+  ctx=ctx||{};
+  var stats={dangerousKeys:0,truncatedStrings:0,skippedElements:0,fixedFields:0,pinReset:false};
+  var notices={dangerousKeys:0,truncatedStrings:0,skippedElements:0,fixedFields:0,pinReset:false};
+  var fileName=(typeof ctx.fileName==="string"&&ctx.fileName)?ctx.fileName:"备份文件";
+  var sizeMB=(typeof ctx.fileSizeMB==="number"&&isFinite(ctx.fileSizeMB))?ctx.fileSizeMB:(String(text||"").length/(1024*1024));
+  function fail(code,error,exportedAt){
+    return {ok:false,error:error,errorCode:code,candidate:null,summary:null,notices:notices,
+      meta:{fileName:fileName,exportedAt:exportedAt||"",exportedAtText:formatExportTime(exportedAt||""),sizeMB:Math.round(sizeMB*10)/10}};
+  }
+  /* R5a：读前（handleImportFile 查 file.size）/ 读后双拦截 */
+  if(sizeMB>10||String(text||"").length>10*1024*1024)return fail('R5',tooLargeText(sizeMB));
+  /* R1：安全解析，仅 JSON.parse */
+  var env;
+  try{env=JSON.parse(text)}catch(e){return fail('R1',"文件不是有效的 JSON，无法读取（可能损坏或不是备份文件）")}
+  /* R2：顶层必须是非数组 plain object */
+  if(!env||typeof env!=="object"||Array.isArray(env))return fail('R2',"备份文件格式不正确：顶层应为一个对象");
+  /* R3：格式归属 */
+  if(env.format!=="math-adventure-backup")return fail('R3',"这不是「算术大冒险」的备份文件");
+  /* R4：备份格式版本（缺失 / 非正整数用同一文案；过大单独文案） */
+  if(!Number.isInteger(env.version)||env.version<1)return fail('R4',"备份文件缺少版本号，无法确认兼容性");
+  if(env.version>1)return fail('R4',"备份文件版本（"+env.version+"）高于当前应用支持的版本（1），请升级应用后再导入",env.exportedAt);
+  /* R6：data 必须是 plain object */
+  if(!env.data||typeof env.data!=="object"||Array.isArray(env.data))return fail('R6',"备份文件缺少数据内容（data），无法导入",env.exportedAt);
+  /* R7：关键字段结构 */
+  var d0=env.data;
+  if(!d0.profile||typeof d0.profile!=="object"||Array.isArray(d0.profile)
+    ||!Array.isArray(d0.records)||!Array.isArray(d0.mistakes)||!Array.isArray(d0.plans))
+    return fail('R7',"备份文件数据结构错误：缺少 profile / records / mistakes / plans 或类型不对",env.exportedAt);
+  /* R9：checksum 存在时对原始 data（净化前）校验；字段缺失则跳过（Q-D1） */
+  if(typeof env.checksum==="string"&&env.checksum!==""&&envelopeChecksum(d0)!==env.checksum)
+    return fail('R9',"文件校验失败：内容可能已损坏或被修改",env.exportedAt);
+  /* R8：净化后继续 —— 危险键 / 超长串 / 脏数字 / 脏元素 / parentPin / 顶层异常字段 */
+  var clean=sanitizeDeep(d0,stats);
+  ["records","mistakes","plans"].forEach(function(k){
+    var before=clean[k].length;
+    clean[k]=clean[k].filter(function(x){return x&&typeof x==="object"&&!Array.isArray(x)});
+    stats.skippedElements+=before-clean[k].length;
+  });
+  var pf=clean.profile||{};
+  if(!(pf.parentPin===""||(typeof pf.parentPin==="string"&&/^\d{4}$/.test(pf.parentPin)))){
+    pf.parentPin="";stats.pinReset=true;
+  }
+  if(typeof clean.defaultPlanId!=="string"&&clean.defaultPlanId!==null){clean.defaultPlanId=null;stats.fixedFields++}
+  if(clean.lastCondition!==null&&(typeof clean.lastCondition!=="object"||Array.isArray(clean.lastCondition))){clean.lastCondition=null;stats.fixedFields++}
+  if(typeof clean.createdAt!=="number"||!isFinite(clean.createdAt)||clean.createdAt<=0){clean.createdAt=Date.now();stats.fixedFields++}
+  notices.dangerousKeys=stats.dangerousKeys;notices.truncatedStrings=stats.truncatedStrings;
+  notices.skippedElements=stats.skippedElements;notices.fixedFields=stats.fixedFields;notices.pinReset=stats.pinReset;
+  /* R10：复用迁移逻辑构造候选 S；异常或空产物判为无法识别 */
+  var candidate;
+  try{
+    candidate=normalizeState(clean);
+    if(!candidate||typeof candidate!=="object"||!candidate.profile)
+      return fail('R10',"备份文件内容无法被识别，导入已取消",env.exportedAt);
+  }catch(e){return fail('R10',"备份文件内容无法被识别，导入已取消",env.exportedAt)}
+  var exportedAt=(typeof env.exportedAt==="string")?env.exportedAt:"";
+  return {ok:true,error:null,errorCode:null,candidate:candidate,
+    summary:{nickname:String(pf.nickname||""),planCount:clean.plans.length,
+      mistakeCount:clean.mistakes.length,recordCount:clean.records.length},
+    notices:notices,
+    meta:{fileName:fileName,exportedAt:exportedAt,exportedAtText:formatExportTime(exportedAt),sizeMB:Math.round(sizeMB*10)/10}};
+}
+/* QA 暴露：仅纯函数，不改变产物行为 */
+window.__dataIO={normalizeState:normalizeState,fnv1a32:fnv1a32,envelopeChecksum:envelopeChecksum,
+  sanitizeDeep:sanitizeDeep,validateImport:validateImport,buildEnvelope:buildEnvelope,
+  backupFilename:backupFilename};
+
+/* ---------- 导出适配层（Web / Native 双路径） ---------- */
+function nativePlugin(name){
+  try{var p=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins[name];return p||null}catch(e){return null}
+}
+function exportWeb(jsonText,filename){
+  try{
+    var blob=new Blob([jsonText],{type:"application/json"});
+    var url=URL.createObjectURL(blob);
+    var a=document.createElement("a");
+    a.href=url;a.download=filename;document.body.appendChild(a);a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){URL.revokeObjectURL(url)},3000);
+    return true;
+  }catch(e){return false}
+}
+/* Native：Filesystem 写 Directory.Cache（字符串 'CACHE'，FileProvider 必授权）+ Share 系统面板。
+   插件缺失 / 异常 → {ok:false,fallback:true}，由调用方弹复制文本 modal（Q-D1/D7/D9）。 */
+async function exportNative(jsonText,filename){
+  var FS=nativePlugin('Filesystem'),SH=nativePlugin('Share');
+  if(!FS||!SH||typeof FS.writeFile!=="function"||typeof SH.share!=="function")return {ok:false,fallback:true};
+  try{
+    var r=await FS.writeFile({path:filename,data:jsonText,directory:'CACHE',encoding:'utf8',recursive:true});
+    await SH.share({title:filename,text:'算术大冒险数据备份',files:[r.uri],dialogTitle:'保存备份文件'});
+    return {ok:true,uri:r.uri};
+  }catch(e){return {ok:false,fallback:true}}
+}
+/* 只读全文 textarea（自动全选）+ 复制按钮：Native 降级与 P1-21 共用。
+   jsonText / filename 一律 esc() 后进 innerHTML，杜绝 DOM 注入（D8）。 */
+function showCopyFallback(jsonText,filename){
+  modal('<div class="mi">💾</div><h3>手动保存备份</h3>'
+    +'<p class="tiny muted">若未收到下载文件，请复制下方内容，粘贴到备忘录 / 文件中保存，文件名建议 '+esc(filename)+'</p>'
+    +'<textarea id="dataCopyArea" readonly style="width:100%;height:200px;font-size:11px">'+esc(jsonText)+'</textarea>'
+    +'<div style="display:flex;gap:8px;margin-top:10px">'
+    +'<button class="btn primary grow" data-act="copyDataText">📋 全选复制</button>'
+    +'<button class="btn ghost" data-act="closeModal">关闭</button></div>');
+  var ta=document.querySelector("#dataCopyArea");
+  if(ta){try{ta.focus();ta.select()}catch(e){}}
+  var cb=document.querySelector('[data-act="copyDataText"]');
+  if(cb)cb.onclick=function(){
+    var t=document.querySelector("#dataCopyArea");
+    try{
+      if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t.value);
+      else{t.select();document.execCommand("copy")}
+    }catch(e){try{t.select();document.execCommand("copy")}catch(e2){}}
+    toast("已复制到剪贴板 ✅");
+  };
+  var closeBtn=document.querySelector('#modalHost [data-act="closeModal"]');
+  if(closeBtn)closeBtn.onclick=function(){closeModal()};
+}
+/* 统一导出入口：buildEnvelope(S) → IS_NATIVE ? exportNative : exportWeb → toast / 兜底。
+   导出完整 S（含 parentPin，Q2）。toast 只传固定文案。 */
+async function exportBackup(){
+  var jsonText=JSON.stringify(buildEnvelope(S)),filename=backupFilename();
+  if(IS_NATIVE){
+    var r=await exportNative(jsonText,filename);
+    if(r&&r.ok){toast("备份已保存到分享面板 ✅");return {ok:true,filename:filename}}
+    showCopyFallback(jsonText,filename);
+    return {ok:false,filename:filename,fallback:true};
+  }
+  var ok=exportWeb(jsonText,filename);
+  if(ok)toast("备份已开始下载 ✅");else showCopyFallback(jsonText,filename);
+  return {ok:ok,filename:filename};
+}
+/* 覆盖前 best-effort 备份：任何失败都不中断导入，结果可被确认弹窗读取（P0-13 / §5.2）。 */
+async function backupCurrent(){
+  try{
+    var jsonText=JSON.stringify(buildEnvelope(S)),filename=backupFilename();
+    if(IS_NATIVE){
+      var r=await exportNative(jsonText,filename);
+      return {ok:!!(r&&r.ok),filename:filename};
+    }
+    return {ok:exportWeb(jsonText,filename),filename:filename};
+  }catch(e){return {ok:false,filename:backupFilename()}}
+}
+
+/* ---------- 覆盖编排 / UI 层 ---------- */
+function dataTabHtml(){
+  var h='<div class="card"><div class="sec-title">📤 导出数据</div>'
+    +'<div class="tiny muted" style="line-height:1.9">把当前设备的全部学习数据（出题方案、错题、星星奖品、设置等）下载为一个 JSON 文件。建议定期导出并妥善保存。</div>'
+    +'<button class="btn primary block" data-act="exportBackup" style="margin-top:10px">下载备份文件</button>'
+    +'<button class="btn ghost block" data-act="copyCurrentData" style="margin-top:8px">复制当前数据</button></div>'
+    +'<div class="card"><div class="sec-title">📥 导入数据</div>'
+    +'<div class="tiny muted" style="line-height:1.9">从备份文件恢复数据。导入会<strong>覆盖</strong>当前全部数据，不可撤销。请先导出当前数据作为备份。</div>'
+    +'<input type="file" id="dataImportFile" accept=".json,application/json" style="display:none">'
+    +'<button class="btn primary block" data-act="pickImportFile" style="margin-top:10px">选择 JSON 文件</button>'
+    +'<div id="dataImportFeedback" class="tiny" style="margin-top:10px;line-height:1.8"></div>'
+    +(IS_NATIVE?'<div style="margin-top:10px"><button class="btn ghost block" data-act="togglePasteImport">粘贴文本导入</button>'
+      +'<div id="pasteImportBox" style="display:none"><textarea id="pasteImportText" placeholder="在此粘贴备份 JSON 文本" style="width:100%;height:150px;font-size:12px"></textarea>'
+      +'<button class="btn primary block" data-act="pasteImportGo" style="margin-top:8px">校验并导入</button></div></div>':'')
+    +'</div>'
+    +'<div class="card" style="border:2px solid #e74c3c"><div class="sec-title">⚠️ 风险提示</div>'
+    +'<div class="tiny muted" style="line-height:1.9">🔒 本功能受家长密码保护。导入会清空现有数据，请勿在孩子使用时操作。文件仅保存在本机，应用不联网、不上传。</div></div>';
+  return h;
+}
+function showImportFeedback(ok,msg){
+  var box=document.querySelector("#dataImportFeedback");
+  if(box){box.style.color=ok?"#1a7f37":"#c0392b";box.innerHTML=(ok?"✅ ":"❌ ")+esc(msg)}
+}
+function noticeText(n){
+  /* 文案沿用 PRD §4-R8 与补充规则：核心句逐字一致，计数以「（N 处）」补在句尾 */
+  var parts=[];
+  if(n.dangerousKeys)parts.push("已移除文件中的不安全字段，其余内容可正常导入（"+n.dangerousKeys+" 处）");
+  if(n.truncatedStrings)parts.push("已截断过长文本（"+n.truncatedStrings+" 处）");
+  if(n.skippedElements)parts.push("已跳过 "+n.skippedElements+" 条无效记录");
+  if(n.fixedFields)parts.push("已修复 "+n.fixedFields+" 处异常字段");
+  if(n.pinReset)parts.push("家长密码格式异常，已重置，请重新设置");
+  return parts.length?'<br>提示：'+esc(parts.join("；")):'';
+}
+function bindDataTab(){
+  var eb=document.querySelector('[data-act="exportBackup"]');
+  if(eb)eb.onclick=function(){SFX.click();exportBackup()};
+  var cc=document.querySelector('[data-act="copyCurrentData"]');
+  if(cc)cc.onclick=function(){showCopyFallback(JSON.stringify(buildEnvelope(S)),backupFilename())};
+  var pf=document.querySelector('[data-act="pickImportFile"]'),fi=document.querySelector("#dataImportFile");
+  if(pf&&fi)pf.onclick=function(){try{fi.value=""}catch(e){}fi.click()};
+  if(fi)fi.onchange=function(){var f=fi.files&&fi.files[0];if(f)handleImportFile(f)};
+  var tp=document.querySelector('[data-act="togglePasteImport"]');
+  if(tp)tp.onclick=function(){var box=document.querySelector("#pasteImportBox");if(box)box.style.display=box.style.display==="none"?"block":"none"};
+  var pg=document.querySelector('[data-act="pasteImportGo"]');
+  if(pg)pg.onclick=function(){var ta=document.querySelector("#pasteImportText");if(ta)runImport(ta.value,"粘贴的文本")};
+}
+/* 文件导入：读前查 file.size>10MB（R5）→ FileReader.readAsText(UTF-8)。
+   读后长度校验在 validateImport 内（R5 双保险）。失败零破坏。 */
+function handleImportFile(file){
+  var sizeMB=(file.size||0)/(1024*1024);
+  if(sizeMB>10){showImportFeedback(false,tooLargeText(sizeMB));return}
+  var reader=new FileReader();
+  reader.onload=function(){runImport(String(reader.result||""),file.name||"备份文件")};
+  reader.onerror=function(){showImportFeedback(false,"读取文件失败，请重试")};
+  try{reader.readAsText(file,"UTF-8")}catch(e){showImportFeedback(false,"读取文件失败，请重试")}
+}
+/* 校验 → 失败反馈区红字停住；通过 → 备份当前 → 二次确认。校验通过前绝不写盘。 */
+async function runImport(text,sourceName){
+  var result=validateImport(text,{fileName:sourceName});
+  if(!result.ok){showImportFeedback(false,result.error);return result}
+  showImportFeedback(true,"校验通过，可以导入");
+  var backupInfo=await backupCurrent();
+  confirmImport(result,sourceName,backupInfo);
+  return result;
+}
+/* 二次确认 modal：风险 + 文件名 + exportedAt + 摘要 + 备份状态 + [取消][确认覆盖]。
+   取消默认焦点/更醒目；"确认覆盖"显式点击（Q4 首版不叠 PIN）。所有文件来源字符串 esc()。 */
+function confirmImport(result,sourceName,backupInfo){
+  var m=result.meta||{},sm=result.summary||{},n=result.notices||{};
+  var h='<div class="mi">⚠️</div><h3>即将覆盖全部数据</h3>'
+    +'<div class="tiny muted" style="line-height:1.9;text-align:left">导入将<strong>清空并替换</strong>当前设备上的全部数据：<br>'
+    +'· 孩子昵称、星星 / 积分 / 奖品设置<br>· 全部出题方案（含自定义算式）<br>'
+    +'· 错题本与练习记录、世界旅行进度<br>· 家长密码等设置<br>'
+    +'<strong>此操作不可撤销。</strong> 请确认已备份当前数据。</div>'
+    +'<div class="tiny" style="line-height:1.9;text-align:left;margin-top:10px">'
+    +'文件：'+esc(m.fileName||sourceName||"")+'<br>'
+    +'文件内导出时间：'+esc(m.exportedAtText||"")+'<br>'
+    +'昵称：'+esc(sm.nickname||"")+' · 出题方案 '+sm.planCount+' 套 · 错题 '+sm.mistakeCount+' 条 · 练习记录 '+sm.recordCount+' 条<br>'
+    +'备份状态：'+(backupInfo&&backupInfo.ok?'✅ 已自动下载当前数据备份：'+esc(backupInfo.filename||""):'⚠️ 未能自动下载备份，建议先取消并手动导出当前数据')
+    +noticeText(n)+'</div>'
+    +'<div style="display:flex;gap:8px;margin-top:14px">'
+    +'<button class="btn ghost grow" data-act="cancelImport">取消</button>'
+    +'<button class="btn primary grow" data-act="doImport">确认覆盖</button></div>';
+  modal(h);
+  var cb=document.querySelector('[data-act="cancelImport"]');
+  if(cb){cb.focus();cb.onclick=function(){closeModal();showImportFeedback(true,"已取消导入，数据未改动")}}
+  var ib=document.querySelector('[data-act="doImport"]');
+  if(ib)ib.onclick=function(){closeModal();applyImport(result.candidate)};
+}
+/* 确认后写盘 → 重置内存 S（含自定义出题编辑态）→ 回首页刷新头部 → toast（Q3 / A18）。 */
+function applyImport(candidate){
+  try{
+    localStorage.setItem(KEY,JSON.stringify(candidate));
+    S=candidate;
+    window._cType=undefined;window._customDraft=undefined;
+    go("home");
+    toast("导入成功，数据已恢复 ✅");
+  }catch(e){toast("导入失败，数据未改动 ❌")}
+}
+
 /* ---------- 视图：家长后台（第27期：7 类顶部 tab 二级页） ---------- */
 /* 当前选中的分类，默认「出题」。会话内保持（切 tab / 表单保存后留在当前 tab），
    刷新页面后回到默认。tabbar 由 VIEWS_parent 渲染，内容由 parentBody() 分发，
@@ -4214,7 +4522,8 @@ function rejectRedeem(id){
 var parentTab="quiz";
 var PARENT_TABS=[
   ["quiz","📝 出题"],["stats","📊 统计"],["reward","🎁 实物奖品"],
-  ["prize","🧸 虚拟奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"]
+  ["prize","🧸 虚拟奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"],
+  ["data","💾 数据"]
 ];
 function parentDailyPrizeInfoCard(){
   return '<div class="card"><div class="sec-title">🎁 每日奖品说明 <span class="st-sub">达标自动发放</span></div>'
@@ -4426,6 +4735,7 @@ function parentBody(){
   if(parentTab==="review")return parentReviewCard();
   if(parentTab==="display")return parentDisplayCard();
   if(parentTab==="account")return parentAccountCard()+parentAboutCard();
+  if(parentTab==="data")return dataTabHtml();
   /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「🎁 实物奖品」tab） */
   return VIEWS_setup({hideDailyGoal:true});
 }
@@ -4569,6 +4879,7 @@ function bindParentBody(){
   else if(parentTab==="review"){bindRedeemReview()}
   else if(parentTab==="display"){bindPrefSwitches()}
   else if(parentTab==="account"){bindChangePin();bindCheckUpdate()}
+  else if(parentTab==="data"){bindDataTab()}
   /* stats 为纯展示（趋势图 / 分运算 / 薄弱知识点 / 最近练习 / 学习概览），无交互控件 */
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
