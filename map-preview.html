@@ -312,6 +312,12 @@ body.focus .pet,body.focus .combo-badge,body.focus .float-score{display:none!imp
 @keyframes vrun-r{from{transform:translateX(130vw)}to{transform:translateX(-130%)}}
 @keyframes vtakeoff{0%{transform:translate(-50%,0) scale(1);opacity:1}60%{opacity:1}100%{transform:translate(-50%,-110vh) scale(.35);opacity:0}}
 @keyframes vfly{0%{transform:translateX(-130%) translateY(0) rotate(-6deg);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateX(130vw) translateY(-200px) rotate(6deg);opacity:0}}
+/* 礼物朝向修正：🛬 机头朝右下，从左上斜飞到右下 */
+@keyframes vfly-down-right{0%{transform:translateX(-130%) translateY(-200px) rotate(-6deg);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateX(130vw) translateY(0) rotate(6deg);opacity:0}}
+/* 礼物朝向修正：🌠 ☄️ 亮头/彗核在左下、拖尾在右上，从右上斜飞到左下 */
+@keyframes vfly-down-left{0%{transform:translateX(130vw) translateY(-200px) rotate(-3deg);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateX(-130%) translateY(0) rotate(3deg);opacity:0}}
+/* 礼物朝向修正：⛵🚆🚇⚓⛴️🛳️🪂🛰️🛸 正面/对称物，只在原地轻微上下浮动 */
+@keyframes vhover{0%{transform:translateY(6px)}50%{transform:translateY(-10px)}100%{transform:translateY(6px)}}
 @keyframes vblink{0%,49%{fill:#FF6B6B}50%,100%{fill:#4C8DFF}}
 .vehicle .vlight{animation:vblink .5s linear infinite}
 /* 第32期：仓库礼物飘过（大号 emoji 替换 SVG 交通工具）。
@@ -1509,11 +1515,15 @@ function applySkin(){
 
 /* ---------- 交通工具奖励动画 ---------- */
 /* 第32期：仓库礼物飘过（随机替换一次 SVG 飘过）。
-   方向按 emoji 推断：火箭/飞碟类垂直升空 vtakeoff，飞行器/太空类斜飞 vfly，
-   车船类水平驶过 vrun-l；dur 与 topPct 沿用现有量级，粒子特效不复用
-   （vexhaust/vspark 依赖 SVG 的尺寸与底边定位，套在 emoji 上会偏移；emoji 本身自带颜色与辨识度）。 */
-var GIFT_UP_ICONS=["🚀","🛸"];
-var GIFT_FLY_ICONS=["✈️","🎈","🛩️","🛫","🛬","🪂","🚁","🛸","🛰️","🌠","☄️","🚀"];
+   方向按 QA 真实 Chrome 逐件截图判定的图标朝向分组，互斥且覆盖全部 42 件交通礼物：
+   判定顺序 DOWN_LEFT → DOWN_RIGHT → HOVER → UP → FLY → LEFT → 默认 vrun-l。
+   粒子特效不复用（vexhaust/vspark 依赖 SVG 的尺寸与底边定位，套在 emoji 上会偏移；emoji 本身自带颜色与辨识度）。 */
+var GIFT_FLY_DOWN_LEFT=["🌠","☄️"];
+var GIFT_FLY_DOWN_RIGHT=["🛬"];
+var GIFT_HOVER_ICONS=["⛵","🚆","🚇","⚓","⛴️","🛳️","🪂","🛰️","🛸"];
+var GIFT_UP_ICONS=["🎈"];
+var GIFT_FLY_ICONS=["✈️","🚀","🛶","🛫","🛩️"];
+var GIFT_LEFT_ICONS=["🚲","🛴","🚌","🏎️","🚂","🚗","🚕","🚙","🚎","🚓","🚑","🚒","🚐","🚚","🚛","🚜","🛵","🏍️","🚢","🚁"];
 /* 只有答对相关的三个答题场景才用仓库礼物替换飘过，专属场景保留原 SVG 池 */
 var GIFT_SCENES=["correct","combo3","combo5"];
 /* 取仓库里「数量 > 0 且仍在 SHOP 中」的礼物 id；脏存档 / bagInv 异常一律返回空数组走回退 */
@@ -1534,17 +1544,29 @@ function launchGiftVehicle(it,opts){
   d.setAttribute("data-gift",it.id);
   d.textContent=it.icon;   /* 用 textContent，不拼 innerHTML，避免商品数据参与 HTML 解析 */
   var topPct=opts&&opts.top!=null?opts.top:rnd(18,52);
-  var dur=2000,anim="vrun-l";
-  if(GIFT_UP_ICONS.indexOf(it.icon)>=0){
+  var dur=2000,anim="vrun-l",easing="ease-in";
+  if(GIFT_FLY_DOWN_LEFT.indexOf(it.icon)>=0){
+    dur=2200;anim="vfly-down-left";
+    d.style.left="0";d.style.top=topPct+"%";
+  }else if(GIFT_FLY_DOWN_RIGHT.indexOf(it.icon)>=0){
+    dur=2200;anim="vfly-down-right";
+    d.style.left="0";d.style.top=topPct+"%";
+  }else if(GIFT_HOVER_ICONS.indexOf(it.icon)>=0){
+    dur=2400;anim="vhover";easing="ease-in-out";
+    d.style.left=rnd(10,80)+"%";d.style.top=topPct+"%";
+  }else if(GIFT_UP_ICONS.indexOf(it.icon)>=0){
     dur=1900;anim="vtakeoff";
     d.style.left="50%";d.style.bottom="70px";d.style.top="auto";
   }else if(GIFT_FLY_ICONS.indexOf(it.icon)>=0){
     dur=2200;anim="vfly";
     d.style.left="0";d.style.top=topPct+"%";
+  }else if(GIFT_LEFT_ICONS.indexOf(it.icon)>=0){
+    dur=2000;anim="vrun-r";
+    d.style.left="0";d.style.top=topPct+"%";
   }else{
     d.style.left="0";d.style.top=topPct+"%";
   }
-  d.style.animation=anim+" "+dur+"ms ease-in forwards";
+  d.style.animation=anim+" "+dur+"ms "+easing+" forwards";
   document.body.appendChild(d);
   setTimeout(function(){if(d.parentNode)d.remove()},dur+120);
   return d;
