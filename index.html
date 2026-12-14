@@ -173,6 +173,11 @@ input[type=range]{width:100%;accent-color:var(--brand);height:32px}
 .choice:active{transform:scale(.96)}
 .choice.ok{border-color:var(--green);background:var(--green-l);color:#1E8A5E}
 .choice.no{border-color:var(--red);background:var(--red-l);color:#D05050}
+/* 第32期：答错语音播报期间隐藏选项/数字键盘按钮。
+   用 visibility:hidden + pointer-events:none 而不是 display:none：容器仍占位，题目卡高度不变、不跳动；
+   visibility 会连带隐藏所有子按钮，按钮另加 disabled 做键盘/脚本双保险。
+   #ansInput 不在此规则内，保持可见（仅由 s.locked/readOnly 阻止输入）。 */
+.choices.answers-hidden,.keypad.answers-hidden{visibility:hidden;pointer-events:none}
 .feedback{min-height:44px;text-align:center;font-weight:800;font-size:15px;margin-top:12px}
 .feedback.ok{color:var(--green)}.feedback.no{color:var(--red)}
 .float-score{position:fixed;font-size:30px;font-weight:900;color:var(--brand-d);pointer-events:none;z-index:80;animation:floatUp .9s ease-out forwards;text-shadow:0 2px 6px rgba(255,138,76,.3)}
@@ -309,6 +314,9 @@ body.focus .pet,body.focus .combo-badge,body.focus .float-score{display:none!imp
 @keyframes vfly{0%{transform:translateX(-130%) translateY(0) rotate(-6deg);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateX(130vw) translateY(-200px) rotate(6deg);opacity:0}}
 @keyframes vblink{0%,49%{fill:#FF6B6B}50%,100%{fill:#4C8DFF}}
 .vehicle .vlight{animation:vblink .5s linear infinite}
+/* 第32期：仓库礼物飘过（大号 emoji 替换 SVG 交通工具）。
+   复用现有 .vehicle 定位与同一组 @keyframes；字号/文字色只引用现有 CSS 变量，不硬编码主题色。 */
+.vehicle.vehicle-gift{display:block;font-size:clamp(56px,14vw,96px);line-height:1;white-space:nowrap;color:var(--ink);text-shadow:0 6px 18px rgba(0,0,0,.12)}
 body.focus .vehicle{display:none!important}
 
 /* ---------- 双进度条 + 酷炫动画 ---------- */
@@ -483,6 +491,45 @@ var SHOP=[
   {id:"veh_balloon",icon:"🎈",name:"热气球",desc:"飘到云朵上面看一看",price:160,type:"collectible",cat:"vehicle"},
   {id:"veh_plane",icon:"✈️",name:"小飞机",desc:"张开翅膀飞过一道彩虹",price:200,type:"collectible",cat:"vehicle"},
   {id:"veh_rocket",icon:"🚀",name:"小火箭",desc:"三二一，冲向满天星星",price:300,type:"collectible",cat:"vehicle"},
+  /* 第32期：交通工具礼物扩充 33 件，全部归入 vehicle 分类（不新增 SHOP_CATS 分类）。
+     老 34 件的 id / name / price 一律不动，保证老存档 inventory 与 shopPrices 兼容。 */
+  /* 🚗 陆地车辆（8） */
+  {id:"veh_car",icon:"🚗",name:"小汽车",desc:"嘀嘀，载着好心情出发",price:70,type:"collectible",cat:"vehicle"},
+  {id:"veh_taxi",icon:"🚕",name:"黄色出租车",desc:"招招手就停到身边啦",price:90,type:"collectible",cat:"vehicle"},
+  {id:"veh_suv",icon:"🚙",name:"越野小车",desc:"翻过小山坡去看风景",price:110,type:"collectible",cat:"vehicle"},
+  {id:"veh_trolley",icon:"🚎",name:"无轨电车",desc:"两根小辫子，一路叮当响",price:130,type:"collectible",cat:"vehicle"},
+  {id:"veh_police",icon:"🚓",name:"小警车",desc:"呜哇呜哇，守护大家平安",price:150,type:"collectible",cat:"vehicle"},
+  {id:"veh_ambulance",icon:"🚑",name:"救护小车",desc:"快快让路，把健康送到",price:160,type:"collectible",cat:"vehicle"},
+  {id:"veh_fireengine",icon:"🚒",name:"消防车",desc:"云梯升起来，勇敢又神气",price:180,type:"collectible",cat:"vehicle"},
+  {id:"veh_camper",icon:"🚐",name:"露营小巴",desc:"车里藏着一张小床铺",price:140,type:"collectible",cat:"vehicle"},
+  /* 🚚 工程车辆 · 两轮 · 轨道（8） */
+  {id:"veh_pickup",icon:"🛻",name:"皮卡小车",desc:"后斗装满野餐的篮子",price:100,type:"collectible",cat:"vehicle"},
+  {id:"veh_truck",icon:"🚚",name:"小货车",desc:"把好东西送到每个角落",price:120,type:"collectible",cat:"vehicle"},
+  {id:"veh_bigtruck",icon:"🚛",name:"大卡车",desc:"轰隆隆，力气比谁都大",price:200,type:"collectible",cat:"vehicle"},
+  {id:"veh_tractor",icon:"🚜",name:"田园拖拉机",desc:"突突突，去田里看麦浪",price:110,type:"collectible",cat:"vehicle"},
+  {id:"veh_moped",icon:"🛵",name:"小摩托",desc:"扑扑两声就拐过街角",price:80,type:"collectible",cat:"vehicle"},
+  {id:"veh_motorbike",icon:"🏍️",name:"摩托车",desc:"戴上头盔，风从耳边跑过",price:140,type:"collectible",cat:"vehicle"},
+  {id:"veh_rail",icon:"🚆",name:"城际列车",desc:"一站一站数着窗外的小树",price:220,type:"collectible",cat:"vehicle"},
+  {id:"veh_metro",icon:"🚇",name:"地下小地铁",desc:"钻进地道，忽明又忽暗",price:240,type:"collectible",cat:"vehicle"},
+  /* 🚢 船舶舰艇（8） */
+  {id:"veh_canoe",icon:"🛶",name:"小木舟",desc:"轻轻划，别吵醒水里的小鱼",price:70,type:"collectible",cat:"vehicle"},
+  {id:"veh_anchor",icon:"⚓",name:"小铁锚",desc:"抛下它，船就稳稳停住啦",price:60,type:"collectible",cat:"vehicle"},
+  {id:"veh_rowboat",icon:"🚣",name:"划桨小船",desc:"左一桨右一桨，慢慢向前",price:100,type:"collectible",cat:"vehicle"},
+  {id:"veh_speedboat",icon:"🚤",name:"小快艇",desc:"哗——身后拖出白浪花",price:130,type:"collectible",cat:"vehicle"},
+  {id:"veh_motorboat",icon:"🛥️",name:"小汽艇",desc:"突突突，绕着小岛转一圈",price:170,type:"collectible",cat:"vehicle"},
+  {id:"veh_ferry",icon:"⛴️",name:"大渡轮",desc:"载着满满一船人过河",price:230,type:"collectible",cat:"vehicle"},
+  {id:"veh_cruiser",icon:"🛳️",name:"大邮轮",desc:"海上的城堡，一层又一层",price:300,type:"collectible",cat:"vehicle"},
+  {id:"veh_cargoship",icon:"🚢",name:"大货轮",desc:"装满集装箱去远方",price:350,type:"collectible",cat:"vehicle"},
+  /* ✈️ 飞行器 · 🚀 火箭与飞船（9） */
+  {id:"veh_parachute",icon:"🪂",name:"小降落伞",desc:"慢慢飘下来，像一朵云",price:160,type:"collectible",cat:"vehicle"},
+  {id:"veh_takeoff",icon:"🛫",name:"起飞飞机",desc:"抬起头，冲进软软的云",price:210,type:"collectible",cat:"vehicle"},
+  {id:"veh_landing",icon:"🛬",name:"降落飞机",desc:"稳稳落地，旅行圆满啦",price:210,type:"collectible",cat:"vehicle"},
+  {id:"veh_jet",icon:"🛩️",name:"小喷气机",desc:"嗖地一下画出白线",price:250,type:"collectible",cat:"vehicle"},
+  {id:"veh_heli",icon:"🚁",name:"直升机",desc:"竹蜻蜓转呀转，原地升空",price:260,type:"collectible",cat:"vehicle"},
+  {id:"veh_satellite",icon:"🛰️",name:"小卫星",desc:"绕着地球眨眨眼睛",price:320,type:"collectible",cat:"vehicle"},
+  {id:"veh_meteorship",icon:"🌠",name:"流星飞船",desc:"许个愿，一划就到天边",price:360,type:"collectible",cat:"vehicle"},
+  {id:"veh_ufo",icon:"🛸",name:"小飞碟",desc:"嗡嗡嗡，来自星星的客人",price:400,type:"collectible",cat:"vehicle"},
+  {id:"veh_comet",icon:"☄️",name:"彗星飞船",desc:"拖着亮亮的尾巴去旅行",price:290,type:"collectible",cat:"vehicle"},
   /* 玩具 🧸 */
   {id:"toy_dice",icon:"🎲",name:"彩色骰子",desc:"掷一下，好运就来到啦",price:30,type:"collectible",cat:"toy"},
   {id:"toy_bear",icon:"🧸",name:"泰迪熊",desc:"抱一抱，软乎乎的好朋友",price:40,type:"collectible",cat:"toy"},
@@ -1461,9 +1508,63 @@ function applySkin(){
 }
 
 /* ---------- 交通工具奖励动画 ---------- */
+/* 第32期：仓库礼物飘过（随机替换一次 SVG 飘过）。
+   方向按 emoji 推断：火箭/飞碟类垂直升空 vtakeoff，飞行器/太空类斜飞 vfly，
+   车船类水平驶过 vrun-l；dur 与 topPct 沿用现有量级，粒子特效不复用
+   （vexhaust/vspark 依赖 SVG 的尺寸与底边定位，套在 emoji 上会偏移；emoji 本身自带颜色与辨识度）。 */
+var GIFT_UP_ICONS=["🚀","🛸"];
+var GIFT_FLY_ICONS=["✈️","🎈","🛩️","🛫","🛬","🪂","🚁","🛸","🛰️","🌠","☄️","🚀"];
+/* 只有答对相关的三个答题场景才用仓库礼物替换飘过，专属场景保留原 SVG 池 */
+var GIFT_SCENES=["correct","combo3","combo5"];
+/* 取仓库里「数量 > 0 且仍在 SHOP 中」的礼物 id；脏存档 / bagInv 异常一律返回空数组走回退 */
+function ownedGiftIds(){
+  var inv,ids=[];
+  try{inv=bagInv()}catch(e){return ids}
+  if(!inv||typeof inv!=="object")return ids;
+  for(var k in inv){
+    if(!Object.prototype.hasOwnProperty.call(inv,k))continue;
+    if((parseInt(inv[k],10)||0)<=0)continue;
+    if(findShopItem(k))ids.push(k);
+  }
+  return ids;
+}
+function launchGiftVehicle(it,opts){
+  var d=document.createElement("div");
+  d.className="vehicle vehicle-gift";
+  d.setAttribute("data-gift",it.id);
+  d.textContent=it.icon;   /* 用 textContent，不拼 innerHTML，避免商品数据参与 HTML 解析 */
+  var topPct=opts&&opts.top!=null?opts.top:rnd(18,52);
+  var dur=2000,anim="vrun-l";
+  if(GIFT_UP_ICONS.indexOf(it.icon)>=0){
+    dur=1900;anim="vtakeoff";
+    d.style.left="50%";d.style.bottom="70px";d.style.top="auto";
+  }else if(GIFT_FLY_ICONS.indexOf(it.icon)>=0){
+    dur=2200;anim="vfly";
+    d.style.left="0";d.style.top=topPct+"%";
+  }else{
+    d.style.left="0";d.style.top=topPct+"%";
+  }
+  d.style.animation=anim+" "+dur+"ms ease-in forwards";
+  document.body.appendChild(d);
+  setTimeout(function(){if(d.parentNode)d.remove()},dur+120);
+  return d;
+}
 function launchVehicle(scene,opts){
   if(!S.profile.vehAnim||S.profile.focusMode||matchMedia("(prefers-reduced-motion:reduce)").matches)return;
   if(document.querySelector(".vehicle"))return;
+  /* 优先分支：从已获得的礼物里随机选一件，用 emoji 替换原本的 SVG 飘过。
+     只在 correct / combo3 / combo5 三个答题场景生效（用户痛点：答对题目的飘过太单调），
+     一次调用只创建一个 .vehicle；opts.id 显式指定 VEHICLES 项时跳过礼物分支，作为防御分支。
+     perfect / arrive / levelup / achieve 等专属场景直接走下方 VEHICLES SVG 池按 scenes 过滤，
+     即使仓库里有礼物也不影响它们挑到对应的专属载具。 */
+  if(!(opts&&opts.id)&&GIFT_SCENES.indexOf(scene)>=0){
+    var giftIds=ownedGiftIds();
+    if(giftIds.length){
+      var gift=findShopItem(giftIds[rnd(0,giftIds.length-1)]);
+      if(gift&&gift.icon){launchGiftVehicle(gift,opts);return}
+    }
+  }
+  /* ---- 以下为原有 VEHICLES SVG 池逻辑，逐字未改（回退路径） ---- */
   var pool=VEHICLES.filter(function(v){return v.scenes.indexOf(scene)>=0});
   if(!pool.length)pool=VEHICLES.filter(function(v){return v.scenes.indexOf("correct")>=0});
   if(!pool.length)return;
@@ -2835,8 +2936,11 @@ VIEWS_home=function(){
       +'<div class="rb-sub">这些实物奖品的星星已经攒够，快去奖励中心找家长兑换吧～</div>'
       +'<button class="btn primary block" data-act="goPrizeCenter">去兑换 →</button></div>';
   }
-  /* 【1】开始练习 */
-  h+='<div class="hero" style="margin-bottom:14px"><h2>你好，'+esc(p.nickname)+'！👋</h2><p>今天也来一场算术冒险吧～</p><button class="btn" data-act="quickstart">🚀 开始练习</button></div>';
+  /* 【1】开始练习：第32期 hero 追加「今日答对题数」，并沿用 esc() 输出家长自定义昵称 */
+  var heroTodayCorrect=Math.max(0,parseInt(p.todayCorrect,10)||0);
+  h+='<div class="hero" style="margin-bottom:14px"><h2>你好，'+esc(p.nickname)+'！👋</h2>'
+    +'<p>你今天已经答对 <b>'+heroTodayCorrect+'</b> 道题目，再来一场算术冒险吧～</p>'
+    +'<button class="btn" data-act="quickstart">🚀 开始练习</button></div>';
   /* 【2】🎁 我的奖品（常驻合并卡）：上半「每日实物奖品」（当日进度 / 待领取状态），
      下半「累计星制实物奖品」（进度条 / 兑换入口）。两类都常驻显示：
      即使今天没达标、没有待领取记录、配置数组为空，整张卡也不消失，只显示各自的空状态提示。 */
@@ -3445,6 +3549,21 @@ function fillAnswerInBlank(q,shown,correct){
     }
   }catch(e){}
 }
+/* 第32期：答错语音播报期间收起作答按钮（只隐藏按钮，不动 #ansInput）。
+   .choices / .keypad 容器加 answers-hidden（CSS 用 visibility:hidden + pointer-events:none 保布局）；
+   按钮额外 disabled 做键盘/脚本双保险；输入框只读但保留可见。
+   恢复不需要反向操作：advance() 里 renderQuestion() 会重建 #qWrap.innerHTML；
+   最后一题 finishSession() 会整页替换 #view，新一轮 startSession() 又重新 renderQuestion()。 */
+function hideAnswerButtons(){
+  var boxes=document.querySelectorAll("#qWrap .choices,#qWrap .keypad");
+  for(var i=0;i<boxes.length;i++){
+    boxes[i].classList.add("answers-hidden");
+    var btns=boxes[i].querySelectorAll("button");
+    for(var j=0;j<btns.length;j++)btns[j].disabled=true;
+  }
+  var inp=$("#ansInput");
+  if(inp)inp.readOnly=true;
+}
 function submitAnswer(choiceVal,btnEl){
   var s=SESSION;if(!s||s.finished||s.locked)return;
   var q=s.questions[s.index];
@@ -3475,6 +3594,8 @@ function submitAnswer(choiceVal,btnEl){
     fillAnswerInBlank(q,shown,true);
   }else{
     s.wrong++;s.combo=0;SFX.wrong();speak("wrong");
+    /* 隐藏选择题选项 / 填空题数字键盘（含「✓ 确定」），覆盖 scheduleWrongAdvance 的 a/b/c 三条停留路径 */
+    hideAnswerButtons();
     /* 表达式内已显示绿色正确答案，反馈区不再重复数字，避免刺眼 */
     var fb2=$("#feedback");if(fb2){fb2.className="feedback no";fb2.innerHTML="❌ 已收进错题本，看看上面的正确答案吧"}
     var card2=$(".qcard");if(card2)card2.classList.add("shake");
@@ -4681,6 +4802,29 @@ function parentAccountCard(){
     +'修改后请记住新密码；所有学习数据同样只存在本机。</div>'
     +'<button class="btn ghost block" data-act="changePin">修改家长密码</button></div>';
 }
+/* 第32期：家长后台「✏️ 昵称设置」卡（account tab，独立一张卡而非并入账号安全，
+   避免改动「账号安全」卡的既有结构与 changePin 绑定；昵称是既有 profile 字段，无需存档迁移）。 */
+function parentNicknameCard(){
+  var p=S.profile;
+  return '<div class="card"><div class="sec-title">✏️ 昵称设置 <span class="st-sub">首页问候称呼</span></div>'
+    +'<div class="tiny muted" style="line-height:1.9;margin-bottom:10px">首页问候会显示这个称呼，只保存在本机、不会上传。</div>'
+    +'<div class="row" style="gap:8px"><input id="nicknameInput" type="text" maxlength="12" value="'+esc(p.nickname)+'" aria-label="孩子昵称" autocomplete="off">'
+    +'<button class="btn sm ghost" data-act="saveNickname" style="flex:none">保存</button></div>'
+    +'<div class="tiny muted" style="margin-top:8px">1-12 个字；留空或超长不会保存</div></div>';
+}
+/* 校验：trim 后非空、长度 1~12（maxlength 已在 UI 侧限制，这里做服务端式兜底）。
+   保存后局部重绘家长后台（keepScroll 保持滚动位置），回首页时 VIEWS_home 会重新渲染昵称。 */
+function saveNickname(){
+  var el=$("#nicknameInput");
+  if(!el){toast("昵称输入框不见了，请重新进入本页");return}
+  var name=String(el.value==null?"":el.value).trim();
+  if(!name){toast("昵称不能为空哦");return}
+  if(name.length>12){toast("昵称最多 12 个字");return}
+  S.profile.nickname=name;
+  save();
+  toast("昵称已设为「"+esc(name)+"」✅");
+  showParentPanel({keepScroll:true});
+}
 /* 第28期：家长后台「🔄 关于与更新」卡（放在 account tab，与「账号安全」并列）。
    只显示当前版本（本地为「本地预览」）与不联网说明，不做版本比对、不自动检查。 */
 function parentAboutCard(){
@@ -4734,7 +4878,7 @@ function parentBody(){
   if(parentTab==="prize")return parentShopPriceCard();
   if(parentTab==="review")return parentReviewCard();
   if(parentTab==="display")return parentDisplayCard();
-  if(parentTab==="account")return parentAccountCard()+parentAboutCard();
+  if(parentTab==="account")return parentAccountCard()+parentNicknameCard()+parentAboutCard();
   if(parentTab==="data")return dataTabHtml();
   /* quiz（默认）：直接复用出题设置渲染，隐藏「每日目标」卡（该卡已移入「🎁 实物奖品」tab） */
   return VIEWS_setup({hideDailyGoal:true});
@@ -4872,13 +5016,18 @@ function bindCheckUpdate(){
   var cuBtn=document.querySelector('[data-act="checkUpdate"]');
   if(cuBtn)cuBtn.onclick=function(){SFX.click();checkUpdate()};
 }
+/* 第32期：同 bindCheckUpdate 的理由，昵称保存按钮必须在 account 分支显式绑定 */
+function bindNickname(){
+  var nBtn=document.querySelector('[data-act="saveNickname"]');
+  if(nBtn)nBtn.onclick=function(){SFX.click();saveNickname()};
+}
 function bindParentBody(){
   if(parentTab==="quiz"){BIND.setup();return}
   if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm();bindPrizeForm()}
   else if(parentTab==="prize"){bindShopPriceForm()}
   else if(parentTab==="review"){bindRedeemReview()}
   else if(parentTab==="display"){bindPrefSwitches()}
-  else if(parentTab==="account"){bindChangePin();bindCheckUpdate()}
+  else if(parentTab==="account"){bindChangePin();bindCheckUpdate();bindNickname()}
   else if(parentTab==="data"){bindDataTab()}
   /* stats 为纯展示（趋势图 / 分运算 / 薄弱知识点 / 最近练习 / 学习概览），无交互控件 */
   document.querySelectorAll("[data-nav]").forEach(function(b){
@@ -5122,6 +5271,8 @@ function handleAct(act,btn){
       break;
     /* 兜底：万一将来家长后台改走 bindCommon()，data-act="checkUpdate" 也能正确工作 */
     case "checkUpdate":checkUpdate();break;
+    /* 第32期：同上，昵称保存的 handleAct 兜底（当前家长后台由 bindNickname 显式绑定） */
+    case "saveNickname":saveNickname();break;
     case "submit":submitAnswer();break;
     case "quit":
       modal('<div class="mi">🚪</div><h3>要退出练习吗？</h3><p>本轮进度不会保存，已获得的积分和错题记录会保留。</p>'
