@@ -1,0 +1,47 @@
+sequenceDiagram
+    autonumber
+    actor P as 家长
+    participant GP as go("parent") / enterParent()
+    participant SP as showParentPanel(opts)
+    participant PV as VIEWS_parent / parentBody()
+    participant PRC as parentRankCard()
+    participant BP as bindParentBody() / bindRankForm()
+    participant S as S.profile.rankRivals
+    participant SV as saveRankRivals() / validateRankInput()
+    participant LS as save() → localStorage
+    participant RB as rankBoardHtml()（首页/奖励页）
+
+    P->>GP: 点击家长后台 → PIN 校验
+    GP->>SP: PIN 通过 → showParentPanel()
+    SP->>PV: VIEWS_parent() → parentBody()
+    PV->>PV: parentTab 默认 quiz；点 tab 切到 rank
+    PV->>PRC: parentBody() 命中 rank 分支 → parentRankCard()
+    PRC->>S: 读 rankRivals
+    S-->>PRC: 对手数组（默认 4 名）
+    PRC-->>PV: 每行 emoji(只读)+名称输入框+积分输入框+删除按钮<br/>+「➕新增对手」「💾保存排行榜」+ 我的只读行
+    PV-->>SP: 后台 HTML
+    SP->>BP: BIND.parent() → bindParentBody() 命中 rank → bindRankForm()
+    BP->>BP: 绑定 data-act=addRival/saveRankRivals、data-delrank
+    Note over BP: 家长后台不调用 bindCommon()（会覆盖自定义 onclick）
+
+    P->>BP: 改名称/数值 → 点「💾 保存排行榜」
+    BP->>SV: saveRankRivals()
+    loop 逐行校验（先全量校验，任一失败即整体拒绝）
+        SV->>SV: validateRankInput(name, points)<br/>name trim 后 1-12 字；points 整数 0-999999
+        alt 存在非法项
+            SV-->>P: toast(原因 + 行号)，不写盘、不重绘（输入框保留原值）
+        else 全部合法
+            SV->>S: 按 id 写回 name/points（保留 id/emoji）
+            SV->>LS: save()
+            SV-->>P: toast("排行榜已保存 ✅")
+            SV->>SP: showParentPanel({keepScroll:true})
+            SP->>PV: 重绘 rank tab（读取新值）
+            SP->>SP: #main.scrollTop 还原并 clamp
+        end
+    end
+
+    P->>GP: 返回首页 go("home") / 进入奖励页 rank 子 tab
+    GP->>RB: 首页 VIEWS_home / 奖励页 rewardBody 调用 rankBoardHtml()
+    RB->>S: 读回已落盘的 rankRivals
+    S-->>RB: 新名称/数值
+    RB-->>P: 两处榜单同步显示编辑后结果

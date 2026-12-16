@@ -1,0 +1,141 @@
+classDiagram
+    direction LR
+
+    class RIVALS {
+        <<const>>
+        +array constants
+    }
+
+    class Rival {
+        +string id
+        +string name
+        +number points
+        +string emoji
+    }
+
+    class RedeemRecord {
+        +string id
+        +string status
+        +number ts
+        +number fulfilledAt
+    }
+
+    class Profile {
+        +string nickname
+        +number totalPoints
+        +Rival[] rankRivals
+        +RedeemRecord[] pendingRedeems
+    }
+
+    class State {
+        +Profile profile
+        +array records
+        +array mistakes
+        +array plans
+    }
+
+    class Envelope {
+        +string format
+        +number version
+        +State data
+        +string checksum
+    }
+
+    class BoardOpts {
+        +string title
+        +string sub
+        +string style
+        +boolean viewAll
+    }
+
+    class ValidationResult {
+        +boolean ok
+        +string reason
+        +string name
+        +number points
+    }
+
+    class RankDefaults {
+        <<module>>
+        +defaultRankRivals() Rival[]
+        +normalizeRankName(v) string
+        +normalizeRankPoints(v) number
+        +normalizeRankRivals(arr) Rival[]
+        +validateRankInput(name, points) ValidationResult
+    }
+
+    class DataIOService {
+        <<module>>
+        +defaults() State
+        +normalizeState(o) State
+        +buildEnvelope(data) Envelope
+        +sanitizeDeep(v, stats) any
+        +validateImport(text, ctx) Result
+        +formatExportTime(ts) string
+    }
+
+    class RankBoardService {
+        <<module>>
+        +rankBoardHtml(opts) string
+    }
+
+    class ParentRankService {
+        <<module>>
+        +parentRankCard() string
+        +addRankRival() void
+        +removeRankRival(id) void
+        +saveRankRivals() void
+        +bindRankForm() void
+    }
+
+    class HomeView {
+        <<view>>
+        +VIEWS_home() string
+        +BIND_home() void
+    }
+
+    class RewardsView {
+        <<view>>
+        +VIEWS_rewards() string
+        +rewardBody() string
+        +BIND_rewards() void
+    }
+
+    class ParentView {
+        <<view>>
+        +array PARENT_TABS
+        +string parentTab
+        +parentBody() string
+        +bindParentBody() void
+        +showParentPanel(opts) void
+    }
+
+    class ReviewService {
+        <<module>>
+        +fulfillRedeem(id) void
+        +parentReviewCard() string
+        +bindRedeemReview() void
+    }
+
+    State *-- Profile : composition
+    Profile *-- Rival : rankRivals[0..8]
+    Profile *-- RedeemRecord : pendingRedeems[]
+
+    RankDefaults ..> RIVALS : deep copy source
+    RankDefaults ..> ValidationResult : returns
+    DataIOService ..> State : constructs / migrates
+    DataIOService ..> Envelope : build / validate version=1
+    DataIOService ..> RankDefaults : normalizeRankRivals inside normalizeState
+
+    RankBoardService ..> BoardOpts : reads
+    RankBoardService ..> Profile : reads rankRivals / nickname / totalPoints
+
+    HomeView ..> RankBoardService : rankBoardHtml(viewAll=true)
+    RewardsView ..> RankBoardService : rankBoardHtml(custom title)
+    ParentView ..> ParentRankService : rank tab dispatch and bind
+    ParentRankService ..> Profile : add / remove / edit by id
+    ParentRankService ..> RankDefaults : new rival emoji default
+    ParentRankService ..> ValidationResult : validate all before save
+    ParentRankService ..> ParentView : showParentPanel(keepScroll)
+    ParentView ..> ReviewService : review tab dispatch
+    ReviewService ..> DataIOService : formatExportTime(fulfilledAt)

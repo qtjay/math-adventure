@@ -1,0 +1,33 @@
+sequenceDiagram
+    autonumber
+    actor U as 儿童/访客
+    participant G as go(page)
+    participant R as renderNav()
+    participant H as VIEWS_home()
+    participant B as rankBoardHtml(opts)
+    participant S as S.profile
+    participant D as #view DOM
+    participant BH as BIND.home / bindCommon()
+
+    U->>G: 打开首页 go("home")
+    G->>R: renderNav()
+    R->>D: 渲染侧栏/底栏并绑定 data-nav（视口外导航）
+    R-->>G: 完成
+    G->>H: VIEWS[home]() 拼首页 HTML
+    H->>S: 读公共指标 todayAnswered/todayCorrect/travel/dailyGoal
+    S-->>H: 公共指标（2941-2952 前置计算，搬移无依赖）
+    Note over H: 按新顺序拼装：hero→世界旅行→我的奖品→<br/>我的仓库→[排行榜占位]→今日任务+伙伴→<br/>里程碑→今日做题情况→版本号页脚
+    H->>B: rankBoardHtml({viewAll:true, style:"margin-bottom:14px"})
+    B->>S: 读 rankRivals / nickname / totalPoints
+    S-->>B: 4 名对手(默认或已编辑) + 我的积分
+    B->>B: map 对手(me:false) + push 我(me:true)<br/>按 points 降序 sort；前三名 🥇🥈🥉
+    B->>B: 每行 .rank / .rank.me，名称与 emoji 走 esc()<br/>可选追加「查看完整榜单 →」data-act
+    B-->>H: 排行榜整卡 HTML
+    H-->>G: 完整首页 HTML（排行榜位于位次 5）
+    G->>D: #view.innerHTML = '<div class="page">'+html+'</div>'
+    G->>BH: BIND.home() = bindCommon()
+    BH->>D: querySelectorAll(data-nav/data-act/data-redeem)<br/>全局重绑 onclick（与 DOM 顺序无关）
+    Note over BH,D: 世界旅行 data-nav / 兑换 data-redeem /<br/>快速开始 data-act 均在此统一重绑，模块搬移后依旧生效
+    G->>D: #main.scrollTop = 0
+    G->>G: checkPrizeNotify()（渲染后，顺序无关）
+    G-->>U: 首页可见位次 5 的排行榜，与奖励页同源同形
