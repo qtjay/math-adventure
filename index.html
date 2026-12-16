@@ -3544,7 +3544,7 @@ VIEWS_practice=function(){
   var s=SESSION;
   var h='<div class="practice-top"><button class="pt-close" data-act="quit">✕</button><div class="pt-prog">'
     +'<div class="progress"><i id="pBar" style="width:0%"></i></div>'
-    +'<div class="pt-meta"><span id="pIdx">第 1 / '+s.questions.length+" 题</span><span id='pTimer'>"+(s.timeLimit?"⏱ "+pad(Math.floor(s.timeLimit/60))+":00":"⏱ 不限时")+"</span><span style='margin-left:auto'>得分 <b id='pScore'>0</b></span></div></div></div>";
+    +'<div class="pt-meta"><span id="pIdx">第 1 / '+s.questions.length+" 题</span><span id='pTimer'>"+(s.timeLimit?"⏱ "+pad(Math.floor(s.timeLimit/60))+":00":"⏱ 不限时")+"</span></div></div></div>";
   h+='<div id="qWrap"></div>';
   h+='<div id="feedback" class="feedback"></div>';
   return h;
@@ -3555,7 +3555,6 @@ function renderQuestion(){
   var pct=Math.round(s.index/s.questions.length*100);
   var pb=$("#pBar");if(pb)pb.style.width=pct+"%";
   var pi=$("#pIdx");if(pi)pi.textContent="第 "+(s.index+1)+" / "+s.questions.length+" 题";
-  var ps=$("#pScore");if(ps)ps.textContent=s.score;
   var comboEl=s.combo>=3?'<div class="combo-badge">🔥 '+s.combo+" 连击</div>":"";
   var kpTag='<span class="tag b">'+esc(q.kp)+"</span>";
   var h='<div class="qcard">'+comboEl+'<div class="q-kp">'+kpTag+"</div>"
