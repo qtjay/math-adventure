@@ -561,13 +561,15 @@ var SHOP_CATS=[
   {id:"vehicle",icon:"🚗",name:"交通工具",sub:"会跑会飞的都在这里"},
   {id:"toy",icon:"🧸",name:"玩具乐园",sub:"好玩的都收进来啦"},
   {id:"curio",icon:"✨",name:"奇趣收藏",sub:"闪闪发亮的小宝贝"},
-  {id:"other",icon:"🎀",name:"装扮与功能",sub:"主题、称号和宠物用品"}
+  {id:"other",icon:"🎀",name:"装扮与功能",sub:"主题、称号"}
 ];
 function shopCat(it){return it.cat||"other"}
 function findShopItem(id){
   for(var i=0;i<SHOP.length;i++){if(SHOP[i].id===id)return SHOP[i]}
   return null;
 }
+/* 展示层过滤：宠物粮食仍在 SHOP / inventory / 购买逻辑里，只是不再出现在商店与仓库界面 */
+function shopVisibleItems(){return SHOP.filter(function(it){return it.type!=="food"})}
 /* ---------- 家长自定义价格 / 实物奖品独立起算 ---------- */
 /* 第27期：默认价 ×10 后，老自定义价 ×10 可能超过原来的 999，统一放宽到 9999。
    价格校验、清洗、输入 max 与提示文案全部引用此常量，避免魔法数字散落各处。 */
@@ -784,11 +786,11 @@ function bagInv(){
 }
 function bagSummary(){
   var inv=bagInv(),kinds=0,pieces=0;
-  SHOP.forEach(function(it){
+  shopVisibleItems().forEach(function(it){
     var n=parseInt(inv[it.id]||0,10)||0;
     if(n>0){kinds++;pieces+=n}
   });
-  return {kinds:kinds,pieces:pieces,total:SHOP.length};
+  return {kinds:kinds,pieces:pieces,total:shopVisibleItems().length};
 }
 var LEGACY_BAG_META={
   gas:{icon:"⛽",name:"汽油纪念罐",desc:"老存档留下的汽油纪念藏品"},
@@ -2979,7 +2981,7 @@ function startTimer(){
    模块顺序（hero 保持最顶部，达标横幅仍在 hero 之前，版本号页脚仍在最底部）：
    [顶部] 达标横幅 → 【1】hero 开始练习
    → 【2】世界旅行进度 → 【3】我的奖品 → 【4】我的仓库 → 【5】🏆 排行榜
-   → 【6】今日任务 + 我的伙伴（.cols 双列）→ 【7】里程碑 → 【8】今日做题情况 */
+   → 【6】今日任务（单卡）→ 【7】今日做题情况 */
 VIEWS_home=function(){
   var p=S.profile,st=petStage(),pet=PET_STAGES[st];
   var lvPct=Math.round(xpInLevel(p.xp)/300*100);
@@ -3086,9 +3088,7 @@ VIEWS_home=function(){
   h+='<button class="btn primary block" data-nav="bag">📦 打开我的仓库</button></div>';
   /* 【5】🏆 排行榜：与奖励页共用 rankBoardHtml()，只读，附「查看完整榜单 →」入口 */
   h+=rankBoardHtml({viewAll:true,style:"margin-bottom:14px"});
-  /* 【6】两列并排：今日任务（并入每日目标进度）| 我的伙伴（食物 + 首页喂食） */
-  h+='<div class="cols">';
-  h+='<div>';
+  /* 【6】今日任务（并入每日目标进度）：单卡独占整行 */
   h+='<div class="card"><div class="sec-title">✅ 今日任务 <span class="st-sub">每天 0 点重置</span></div>';
   /* 每日目标：精简为「完成 N 道」，达标后下方才出现「打开奖励商店兑换奖品」按钮 */
   h+='<div class="row between" style="margin-bottom:6px"><span class="small">🎯 完成 '+goal+' 道</span><b style="font-size:14px;color:var(--brand-d)">'+goalPct+'%</b></div>';
@@ -3103,29 +3103,8 @@ VIEWS_home=function(){
     h+='<div style="margin-bottom:11px"><div class="row between small"><span>'+(done?"✅ ":"")+t.name+"</span><span class='muted'>"+Math.min(v,t.target)+"/"+t.target+"</span></div>"
       +'<div class="progress" style="height:7px;margin-top:6px"><i style="width:'+pct+'%"></i></div></div>';
   });
-  h+='</div></div>';
-  h+='<div>';
-  var foodN=(typeof p.food==="number"&&isFinite(p.food)&&p.food>0)?Math.floor(p.food):0;
-  h+='<div class="card"><div class="sec-title">🐾 我的伙伴 <span class="st-sub">Lv.'+p.level+" · "+lvPct+"%</span></div>"
-    +'<div class="petbox"><div class="pet">'+petSvg(st)+"</div><div class='grow'><b>"+pet.name+"</b><div class='tiny muted' style='margin:3px 0 8px'>"+pet.desc+"</div>"
-    +'<div class="progress"><i style="width:'+clamp((p.petXp%60)/60*100,4,100)+'%"></i></div>'
-    +'<div class="tiny muted" style="margin-top:5px">成长值 '+(p.petXp%60)+"/60</div></div></div>"
-    +'<div class="divider"></div>'
-    +'<div class="row between" style="margin-bottom:8px"><span class="small">🍖 食物 ×'+foodN+'</span><span class="tiny muted">'+(foodN>0?"点喂食陪伴它长大":"完成每日目标可领食物")+'</span></div>'
-    +'<button class="btn '+(foodN>0?"primary":"ghost")+' block" data-act="feed">🍖 喂食（消耗 1 份食物，+15 成长值）</button>'
-    +'<div class="divider"></div><div class="progress"><i style="width:'+lvPct+'%"></i></div>'
-    +'<div class="row between tiny muted" style="margin-top:6px"><span>等级进度</span><span>'+p.xp+" XP</span></div></div>";
-  h+='</div></div>';
-  /* 【7】里程碑（成就墙，保留） */
-  var miles=[{icon:"🎖️",name:"百题勇士",cur:p.totalAnswered,tgt:100},{icon:"🏅",name:"五百题",cur:p.totalAnswered,tgt:500},{icon:"🥇",name:"千题英雄",cur:p.totalAnswered,tgt:1000},{icon:"📅",name:"坚持一周",cur:streakVal,tgt:7},{icon:"🗓️",name:"月度坚持",cur:streakVal,tgt:30},{icon:"💎",name:"百日传奇",cur:streakVal,tgt:100}];
-  h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">🏆 里程碑</div>';
-  h+='<div class="ach-grid">';
-  miles.forEach(function(m){
-    var done=m.cur>=m.tgt;
-    h+='<div class="ach'+(done?"":" locked")+'">'+(done?"":'<span class="lock">🔒</span>')+'<div class="ai">'+m.icon+'</div><div class="an">'+m.name+'</div><div class="ad">'+m.cur+'/'+m.tgt+'</div></div>';
-  });
-  h+='</div></div>';
-  /* 【8】今日做题情况（放最后）：今日总数 / 正确 / 错题 / 正确率 / 今日所得星 */
+  h+='</div>';
+  /* 【7】今日做题情况（放最后）：今日总数 / 正确 / 错题 / 正确率 / 今日所得星 */
   h+='<div class="card" style="margin-bottom:14px">';
   h+='<div class="sec-title">📊 今日做题情况 <span class="st-sub">今日星星 +'+tStars+'⭐</span></div>';
   h+='<div class="statgrid five" style="margin-bottom:10px">'
@@ -3154,7 +3133,7 @@ function dailyGoalCardHtml(){
   return '<div class="card"><div class="label">🎯 每日目标</div>'
     +'<div class="row" style="gap:10px"><input type="number" id="dailyGoalInput" value="'+((S.profile&&S.profile.dailyGoal)||100)+'" min="20" max="200" style="width:100px;flex:none"><span class="muted small">题/天（20-200）</span>'
     +'<button class="btn sm primary" data-act="saveGoal">保存</button></div>'
-    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油、食物，并解锁虚拟奖品兑换</div></div>';
+    +'<div class="tiny muted" style="margin-top:6px">达标可领汽油，并解锁虚拟奖品兑换</div></div>';
 }
 VIEWS_setup=function(opts){
   var hideDailyGoal=!!(opts&&opts.hideDailyGoal);
@@ -3749,10 +3728,7 @@ VIEWS_result=function(){
     +'<div class="row" style="justify-content:center;gap:22px;margin-top:16px">'
     +rStat(r.correct+"/"+r.total,"答对","--green")+rStat(r.acc+"%","正确率","--blue")+rStat("🔥"+r.maxCombo,"最高连击","--purple")+rStat(r.duration+"s","用时","--ink-2")+"</div></div>";
   if(r.timeout)h+='<div class="card tight" style="background:var(--yellow-l);border-color:var(--yellow)">⏰ 时间到啦，已自动结算本轮</div>';
-  if(r.newAch&&r.newAch.length){
-    h+='<div class="card"><div class="sec-title">🏅 新解锁成就</div>'
-      +r.newAch.map(function(a){return '<div class="item"><div class="ic-box" style="background:var(--yellow-l)">'+a.icon+'</div><div class="grow"><div class="t1">'+a.name+'</div><div class="t2">'+a.desc+'</div></div><span class="tag y">+'+(a.pts||0)+"</span></div>"}).join("")+"</div>";
-  }
+  /* 成就数据 r.newAch 仍由计分逻辑保留，只是结算页不再展示成就卡 */
   if(r.wrong>0)h+='<div class="card tight" style="background:var(--red-l);border-color:#FFD6D6">📕 本轮有 '+r.wrong+" 道错题，已自动收进错题本，记得复习哦</div>";
   h+='<div class="row" style="gap:8px;margin-bottom:10px"><button class="btn primary grow" data-act="again">🔄 再来一轮</button>'
     +'<button class="btn ghost grow" data-nav="home">🏠 回首页</button></div>';
@@ -3971,27 +3947,20 @@ function bindDayDetail(){
 }
 
 /* ---------- 视图：奖励中心 ---------- */
-var rewardTab="ach";
+var rewardTab="shop";
 VIEWS_rewards=function(){
   var p=S.profile;
   var h='<div class="sec-title">🎁 奖励中心 <span class="st-sub">累计 '+(p.starsEarnedTotal||0)+"⭐ · 今日 +"+(p.todayStars||0)+"⭐ · 实物奖励自设置日起算</span></div>";
   h+='<button class="btn ghost block" data-nav="world" style="margin-bottom:10px">🗺️ 去世界旅行 →</button>';
   h+='<div class="tabbar" id="rTabs">'
-    +[["ach","🏅 成就"],["shop","🛒 商城"],["prize","🎁 实物奖励"],["pet","🐾 宠物"],["rank","🏆 排行"]]
+    +[["shop","🛒 商城"],["prize","🎁 实物奖励"],["rank","🏆 排行"]]
       .map(function(t){return '<button class="tb'+(rewardTab===t[0]?" on":"")+'" data-rt="'+t[0]+'">'+t[1]+"</button>"}).join("")+"</div>";
   h+='<div id="rBody">'+rewardBody()+"</div>";
   return h;
 };
 function rewardBody(){
   var p=S.profile;
-  if(rewardTab==="ach"){
-    var got=Object.keys(p.achievements).length;
-    return '<div class="card"><div class="sec-title">已解锁 '+got+" / "+ACHIEVEMENTS.length+' <span class="st-sub">成就只发放一次</span></div>'
-      +'<div class="ach-grid">'+ACHIEVEMENTS.map(function(a){
-        var on=!!p.achievements[a.id];
-        return '<div class="ach'+(on?"":" locked")+'">'+(on?"":'<span class="lock">🔒</span>')+'<div class="ai">'+a.icon+'</div><div class="an">'+a.name+'</div><div class="ad">'+a.desc+"</div></div>";
-      }).join("")+"</div></div>";
-  }
+  /* 成就墙 tab 已隐藏；p.achievements / ACHIEVEMENTS 数据仍保留 */
   if(rewardTab==="shop"){
     var bs=bagSummary();
     var hs='<div class="card"><div class="sec-title">🛒 星星商城 <span class="st-sub">用星星兑换虚拟奖励 · 共 '+bs.total+' 件</span></div>'
@@ -4003,7 +3972,7 @@ function rewardBody(){
       +'<div class="tiny muted" style="margin-bottom:4px">💡 交通工具和玩具可以重复兑换，攒齐全套更有成就感～ '
       +'<button class="btn sm ghost" style="min-height:30px;padding:0 10px" data-nav="bag">📦 去仓库看看</button></div>';
     SHOP_CATS.forEach(function(c){
-      var list=SHOP.filter(function(it){return shopCat(it)===c.id});
+      var list=shopVisibleItems().filter(function(it){return shopCat(it)===c.id});
       if(!list.length)return;
       hs+='<div class="sec-title shop-cat-head">'+c.icon+" "+c.name+' <span class="st-sub">'+c.sub+" · "+list.length+" 件</span></div>";
       hs+='<div class="shop-grid">'+list.map(shopItemHtml).join("")+"</div>";
@@ -4011,20 +3980,7 @@ function rewardBody(){
     hs+="</div>";
     return hs;
   }
-  if(rewardTab==="pet"){
-    var st=petStage(),pet=PET_STAGES[st];
-    var petFood=(typeof p.food==="number"&&isFinite(p.food)&&p.food>0)?Math.floor(p.food):0;
-    return '<div class="card center"><div class="sec-title" style="justify-content:center">🐾 我的伙伴</div>'
-      +'<div class="pet" style="width:150px;height:150px;margin:6px auto">'+petSvg(st)+"</div>"
-      +'<h3 style="margin:6px 0 2px">'+pet.name+"</h3><div class='small muted'>"+pet.desc+"</div>"
-      +'<div class="progress" style="margin:16px 0 6px"><i style="width:'+clamp((p.petXp%60)/60*100,4,100)+'%"></i></div>'
-      +'<div class="tiny muted">成长值 '+(p.petXp%60)+"/60 · 累计 "+p.petXp+"</div>"
-      +'<div class="divider"></div><div class="small muted" style="margin-bottom:6px">🍖 食物 ×'+petFood+' · 完成每日目标自动获得 🍖</div>'
-      +'<div class="small muted" style="margin-bottom:10px">答对题目会自动获得成长值；也可以喂「宠物粮食」快速长大 🍖</div>'
-      +'<button class="btn '+(petFood>0?"primary":"ghost")+' block" data-act="feed">🍖 喂食（消耗 1 份食物，+15 成长值）</button>'
-      +(petFood<1?'<div class="tiny muted" style="margin-top:8px">食物不够啦，完成今日目标就能领食物 🍖</div>':"")
-      +"</div>";
-  }
+  /* 宠物 tab 已隐藏；p.food / p.petXp 与 petSvg()/petGain() 底层逻辑均保留 */
   if(rewardTab==="prize"){
     /* 儿童只读：展示家长配置的所有实物奖品，不提供任何编辑 / 删除入口 */
     var prizes=p.prizes||[];
@@ -4171,7 +4127,7 @@ VIEWS_bag=function(){
       +'<button class="btn primary" style="margin-top:14px" data-act="openShop">🛒 去商城逛逛 →</button></div></div>';
   }
   SHOP_CATS.forEach(function(c){
-    var list=SHOP.filter(function(it){return shopCat(it)===c.id});
+    var list=shopVisibleItems().filter(function(it){return shopCat(it)===c.id});
     if(!list.length)return;
     var got=list.filter(function(it){return (parseInt(inv[it.id]||0,10)||0)>0}).length;
     h+='<div class="card"><div class="sec-title">'+c.icon+" "+c.name+' <span class="st-sub">'+got+" / "+list.length+" 种</span></div>";
@@ -4889,10 +4845,10 @@ function parentPrizeCard(){
 }
 function parentShopPriceCard(){
   var p=S.profile;
-  var h='<div class="card"><div class="sec-title">🛒 虚拟物品定价 <span class="st-sub">共 '+SHOP.length+' 件 · 1-'+SHOP_PRICE_MAX+' 整数 · 留空恢复默认价</span></div>';
+  var h='<div class="card"><div class="sec-title">🛒 虚拟物品定价 <span class="st-sub">共 '+shopVisibleItems().length+' 件 · 1-'+SHOP_PRICE_MAX+' 整数 · 留空恢复默认价</span></div>';
   h+='<div class="tiny muted" style="margin-bottom:8px">商城与仓库只显示家长设置的价格，孩子不能改价；未设置的物品使用默认价。第27期起默认价统一 ×10。</div>';
   SHOP_CATS.forEach(function(c){
-    var list=SHOP.filter(function(it){return shopCat(it)===c.id});
+    var list=shopVisibleItems().filter(function(it){return shopCat(it)===c.id});
     if(!list.length)return;
     h+='<div class="shop-cat-head">'+c.icon+" "+esc(c.name)+' <span class="st-sub">'+list.length+" 件</span></div>";
     list.forEach(function(it){
