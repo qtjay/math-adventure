@@ -5111,8 +5111,20 @@ function checkUpdate(){
    实物/虚拟归类：reward = 实物类（每日目标 / 每日奖品说明 / 每日实物奖品 / 累计星制实物奖品），
    prize = 虚拟类（仅虚拟物品定价）；兑换审核仍为独立 review tab，两类记录用「每日」标签区分。 */
 function parentBody(){
-  /* 统计 tab 只保留「学习概览」；完整详细统计仍在底部导航独立统计页，本处不调用 */
-  if(parentTab==="stats")return parentReportCard();
+  /* 统计 tab：学习概览 + 四块详细统计（正确率趋势/分运算正确率/薄弱知识点/每日统计）。
+     复用独立统计页同款生成函数，不重复渲染「累计答题/总正确率/累计星星」主指标（学习概览已覆盖），
+     也不含「最近练习」（用户此前明确保留独立统计页、家长 tab 不要最近练习）。每日详情由 bindDayDetail 绑定。 */
+  if(parentTab==="stats"){
+    var ph=parentReportCard();
+    ph+='<div class="card"><div class="sec-title">📈 正确率趋势 <span class="st-sub">最近 7 天</span></div>'+trendChart()+"</div>";
+    ph+='<div class="cols"><div>';
+    ph+='<div class="card"><div class="sec-title">🎯 分运算正确率</div>'+opBars()+"</div>";
+    ph+="</div><div>";
+    ph+='<div class="card"><div class="sec-title">⚠️ 薄弱知识点</div>'+weakList()+"</div>";
+    ph+="</div></div>";
+    ph+='<div class="card"><div class="sec-title">📅 每日统计 <span class="st-sub">按天汇总 · 点击查看当日详情</span></div>'+dailyStatsHtml()+"</div>";
+    return ph;
+  }
   if(parentTab==="rank")return parentRankCard();
   if(parentTab==="reward"){
     return '<div class="tiny muted" style="margin-bottom:10px">当前每日目标：'+((S.profile&&S.profile.dailyGoal)||100)+' 题（在下方修改）</div>'
@@ -5285,7 +5297,8 @@ function bindParentBody(){
   else if(parentTab==="display"){bindPrefSwitches()}
   else if(parentTab==="account"){bindChangePin();bindCheckUpdate();bindNickname()}
   else if(parentTab==="data"){bindDataTab()}
-  /* stats tab 已精简为纯展示的学习概览；独立统计页的每日详情绑定仍由 BIND.stats 负责，本处不调用 */
+  /* stats tab 恢复每日统计后，重新绑定每日详情点击（[data-day]），与独立统计页 BIND.stats 同样调用 bindDayDetail */
+  else if(parentTab==="stats"){bindDayDetail()}
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
   });
