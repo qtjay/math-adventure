@@ -830,6 +830,51 @@ var RIVALS=[
   {name:"智慧猫",points:2380,emoji:"🐱"},
   {name:"数学龙",points:3650,emoji:"🐲"}
 ];
+/* ---------- 本地排行榜：默认榜 / 迁移清洗 / 家长保存校验 ----------
+   RIVALS 只作为默认值来源；运行时一律读 S.profile.rankRivals。
+   迁移清洗（normalizeRankRivals）宽松修复永不抛错；保存校验（validateRankInput）严格拒绝不写盘。 */
+var RANK_NAME_MAX=12,RANK_POINTS_MAX=999999,RIVAL_MAX=8;
+/** 深拷贝 RIVALS，避免运行时编辑污染常量。@returns {Array<object>} 默认对手数组 */
+function defaultRankRivals(){
+  return RIVALS.map(function(r,i){return {id:"rv"+(i+1),name:r.name,points:r.points,emoji:r.emoji}});
+}
+/** 迁移用名称清洗：trim、空给默认名、按 Unicode 码点截断至 12 字。 */
+function normalizeRankName(v){
+  var s=String(v==null?"":v).trim();
+  return s?Array.from(s).slice(0,RANK_NAME_MAX).join(""):"新对手";
+}
+/** 迁移用积分清洗：parseInt + clamp(0,999999)，非数归 0。 */
+function normalizeRankPoints(v){
+  var n=parseInt(v,10);
+  return (isFinite(n)&&n>=0)?Math.min(n,RANK_POINTS_MAX):0;
+}
+/** 迁移/导入清洗：逐项修复 id/name/points/emoji，最多 8 名；全非法回退默认榜。 */
+function normalizeRankRivals(arr){
+  var src=Array.isArray(arr)?arr:[],used={},out=[];
+  for(var i=0;i<src.length&&out.length<RIVAL_MAX;i++){
+    var r=src[i];
+    if(!r||typeof r!=="object"||Array.isArray(r))continue;
+    var id=String(r.id||"");
+    if(!/^[A-Za-z0-9_-]+$/.test(id)||used[id]){
+      id="rv_fix_"+(i+1);
+      while(used[id])id+="_";
+    }
+    used[id]=true;
+    out.push({id:id,name:normalizeRankName(r.name),points:normalizeRankPoints(r.points),
+      emoji:(typeof r.emoji==="string"&&r.emoji)?r.emoji:"⭐"});
+  }
+  return out.length?out:defaultRankRivals();
+}
+/** 家长保存用严格校验：名称 1-12 字、积分为 0-999999 的整数；非法整体拒绝。 */
+function validateRankInput(name,points){
+  var nm=String(name==null?"":name).trim();
+  if(!nm||Array.from(nm).length>RANK_NAME_MAX)return {ok:false,reason:"名称需 1-12 个字符"};
+  var raw=String(points==null?"":points).trim();
+  if(!/^\d+$/.test(raw))return {ok:false,reason:"积分需为 0-999999 的整数"};
+  var pt=parseInt(raw,10);
+  if(!isFinite(pt)||pt<0||pt>RANK_POINTS_MAX)return {ok:false,reason:"积分需为 0-999999 的整数"};
+  return {ok:true,name:nm,points:pt};
+}
 /* ---------- 世界旅行地图：手绘真实化海岸线（装饰性，仅陆地/海洋分界，不含国界/国旗） ---------- */
 var CONTINENTS=[
   {name:"北美洲",lx:200,ly:120,path:"M33 69 L67 53 L125 58 L194 56 L236 61 L247 78 L239 86 L250 100 L264 106 L283 108 L292 92 L308 86 L333 97 L347 111 L327 129 L305 133 L297 137 L295 153 L278 179 L275 182 L269 172 L250 167 L236 169 L228 178 L233 197 L240 204 L248 196 L253 191 L261 191 L256 199 L256 206 L264 208 L264 219 L267 225 L281 228 L272 226 L267 222 L250 214 L231 208 L222 203 L208 194 L194 186 L175 172 L174 160 L170 156 L159 146 L160 126 L160 120 L148 113 L130 104 L62 92 L33 69 Z"},
@@ -1222,6 +1267,7 @@ function defaults(){
       dailyGoal:100,dailyGoalReached:false,food:0,parentPin:"",
       prizes:[],pendingRedeems:[],shopPrices:{},shopPricesScaled:true,redeemNotified:{},
       dailyPrizes:[],dailyPrizeGranted:{},
+      rankRivals:defaultRankRivals(),
       dailyBoxDate:"",dailyBoxUsed:false,
       travel:travelDefaults()
     },
@@ -1301,6 +1347,8 @@ function normalizeState(o){
     });
   }
   s.profile.dailyPrizeGranted=cleanGranted;
+  /* 本地排行榜：老存档补默认榜；脏数据逐项清洗；不合法 id 重排；上限 8 */
+  s.profile.rankRivals=normalizeRankRivals(s.profile.rankRivals);
   s.profile.streakShield=s.profile.streakShield!=null?s.profile.streakShield:1;
   /* 食物份数：老存档补 0；脏数据（非数字 / 负数 / NaN / 无穷）一律安全归 0 */
   s.profile.food=(typeof s.profile.food==="number"&&isFinite(s.profile.food)&&s.profile.food>=0)?Math.floor(s.profile.food):0;
@@ -2928,11 +2976,10 @@ function startTimer(){
 
 /* ---------- 视图：首页 ---------- */
 /* ---------- 视图：首页 ----------
-   严格 5 组结构：
-   [顶部] 达标横幅 → 【1】hero(1.1) + 今日做题情况(1.2)
-   → 【2】cols(2.1 今日任务 | 2.2 我的伙伴)
-   → 【3】3.1 每日目标进度 / 3.2 世界旅行进度 / 3.3 实物奖品进度
-   → 【4】里程碑 → 【5】我的仓库 */
+   模块顺序（hero 保持最顶部，达标横幅仍在 hero 之前，版本号页脚仍在最底部）：
+   [顶部] 达标横幅 → 【1】hero 开始练习
+   → 【2】世界旅行进度 → 【3】我的奖品 → 【4】我的仓库 → 【5】🏆 排行榜
+   → 【6】今日任务 + 我的伙伴（.cols 双列）→ 【7】里程碑 → 【8】今日做题情况 */
 VIEWS_home=function(){
   var p=S.profile,st=petStage(),pet=PET_STAGES[st];
   var lvPct=Math.round(xpInLevel(p.xp)/300*100);
@@ -2963,7 +3010,17 @@ VIEWS_home=function(){
   h+='<div class="hero" style="margin-bottom:14px"><h2>你好，'+esc(p.nickname)+'！👋</h2>'
     +'<p>你今天已经答对 <b>'+heroTodayCorrect+'</b> 道题目，再来一场算术冒险吧～</p>'
     +'<button class="btn" data-act="quickstart">🚀 开始练习</button></div>';
-  /* 【2】🎁 我的奖品（常驻合并卡）：上半「每日实物奖品」（当日进度 / 待领取状态），
+  /* 【2】世界旅行进度（原 3.2）：达标领到汽油且今日未点亮 = 进度满、可去旅行；点亮后显示已完成 */
+  h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">🗺️ 世界旅行进度 <span class="st-sub">已点亮 '+tVisited+'/'+CITIES.length+' 地点</span></div>';
+  h+='<div class="row" style="gap:10px;margin:8px 0">'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--brand-d)">'+(tT.gas||0)+'</div><div class="sl">⛽ 汽油</div></div>'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--blue)">'+(tT.tickets||0)+'</div><div class="sl">✈️ 机票</div></div>'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--green)">'+tVisited+'</div><div class="sl">📍 已点亮</div></div></div>';
+  h+='<div class="row between" style="margin-bottom:6px"><span class="small">'+(tT.pickedToday?"✅ 今日已点亮，明天继续":(canTravel?"⛽ 已领汽油，今日可点亮 1 处":"还差 "+travelGoalLeft+" 题答对领汽油"))+'</span><b style="font-size:18px;color:var(--brand-d)">'+travelPct+'%</b></div>';
+  h+='<div class="big-progress"><i style="width:'+travelPct+'%"></i></div>';
+  h+='<div class="tiny muted" style="margin:8px 0 10px">'+(tT.pickedToday?"今日足迹已记下啦，明天再来点亮新地点 🌍":(canTravel?"进度已满，出发去点亮新地点吧！":"答对 "+goal+" 题领 1 桶汽油，就能去世界地图点亮新地点"))+'</div>';
+  h+='<button class="btn '+(canTravel?"primary":"ghost")+' block" data-nav="world">'+(canTravel?"🗺️ 去旅行 →":"🗺️ 查看世界地图")+'</button></div>';
+  /* 【3】🎁 我的奖品（常驻合并卡）：上半「每日实物奖品」（当日进度 / 待领取状态），
      下半「累计星制实物奖品」（进度条 / 兑换入口）。两类都常驻显示：
      即使今天没达标、没有待领取记录、配置数组为空，整张卡也不消失，只显示各自的空状态提示。 */
   var dps=Array.isArray(p.dailyPrizes)?p.dailyPrizes:[];
@@ -3017,17 +3074,19 @@ VIEWS_home=function(){
     h+='<div class="tiny muted">请家长在后台设置实物奖品 🎁</div>';
   }
   h+='</div>';
-  /* 【3】世界旅行进度（原 3.2，排第三）：达标领到汽油且今日未点亮 = 进度满、可去旅行；点亮后显示已完成 */
-  h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">🗺️ 世界旅行进度 <span class="st-sub">已点亮 '+tVisited+'/'+CITIES.length+' 地点</span></div>';
-  h+='<div class="row" style="gap:10px;margin:8px 0">'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--brand-d)">'+(tT.gas||0)+'</div><div class="sl">⛽ 汽油</div></div>'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--blue)">'+(tT.tickets||0)+'</div><div class="sl">✈️ 机票</div></div>'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--green)">'+tVisited+'</div><div class="sl">📍 已点亮</div></div></div>';
-  h+='<div class="row between" style="margin-bottom:6px"><span class="small">'+(tT.pickedToday?"✅ 今日已点亮，明天继续":(canTravel?"⛽ 已领汽油，今日可点亮 1 处":"还差 "+travelGoalLeft+" 题答对领汽油"))+'</span><b style="font-size:18px;color:var(--brand-d)">'+travelPct+'%</b></div>';
-  h+='<div class="big-progress"><i style="width:'+travelPct+'%"></i></div>';
-  h+='<div class="tiny muted" style="margin:8px 0 10px">'+(tT.pickedToday?"今日足迹已记下啦，明天再来点亮新地点 🌍":(canTravel?"进度已满，出发去点亮新地点吧！":"答对 "+goal+" 题领 1 桶汽油，就能去世界地图点亮新地点"))+'</div>';
-  h+='<button class="btn '+(canTravel?"primary":"ghost")+' block" data-nav="world">'+(canTravel?"🗺️ 去旅行 →":"🗺️ 查看世界地图")+'</button></div>';
-  /* 【4】两列并排：今日任务（并入每日目标进度）| 我的伙伴（食物 + 首页喂食） */
+  /* 【4】我的仓库（入口卡，保留） */
+  var bagSum=bagSummary();
+  var bagPct=clamp(Math.round(bagSum.kinds/(bagSum.total||1)*100),0,100);
+  h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">📦 我的仓库 <span class="st-sub">已收藏 '+bagSum.pieces+' 件 · '+bagSum.kinds+' 种</span></div>';
+  h+='<div class="row" style="gap:10px;margin-bottom:10px">'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--brand-d)">'+bagSum.pieces+'</div><div class="sl">📦 藏品件数</div></div>'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--purple)">'+bagSum.kinds+'</div><div class="sl">✨ 收集种类</div></div>'
+    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--green)">'+bagPct+'%</div><div class="sl">🗂️ 收集进度</div></div></div>';
+  h+='<div class="tiny muted" style="margin-bottom:10px">交通工具、玩具、奇趣收藏……用星星换来的宝贝都住在这里 🚗🧸✨</div>';
+  h+='<button class="btn primary block" data-nav="bag">📦 打开我的仓库</button></div>';
+  /* 【5】🏆 排行榜：与奖励页共用 rankBoardHtml()，只读，附「查看完整榜单 →」入口 */
+  h+=rankBoardHtml({viewAll:true,style:"margin-bottom:14px"});
+  /* 【6】两列并排：今日任务（并入每日目标进度）| 我的伙伴（食物 + 首页喂食） */
   h+='<div class="cols">';
   h+='<div>';
   h+='<div class="card"><div class="sec-title">✅ 今日任务 <span class="st-sub">每天 0 点重置</span></div>';
@@ -3057,7 +3116,7 @@ VIEWS_home=function(){
     +'<div class="divider"></div><div class="progress"><i style="width:'+lvPct+'%"></i></div>'
     +'<div class="row between tiny muted" style="margin-top:6px"><span>等级进度</span><span>'+p.xp+" XP</span></div></div>";
   h+='</div></div>';
-  /* 【5】里程碑（成就墙，保留） */
+  /* 【7】里程碑（成就墙，保留） */
   var miles=[{icon:"🎖️",name:"百题勇士",cur:p.totalAnswered,tgt:100},{icon:"🏅",name:"五百题",cur:p.totalAnswered,tgt:500},{icon:"🥇",name:"千题英雄",cur:p.totalAnswered,tgt:1000},{icon:"📅",name:"坚持一周",cur:streakVal,tgt:7},{icon:"🗓️",name:"月度坚持",cur:streakVal,tgt:30},{icon:"💎",name:"百日传奇",cur:streakVal,tgt:100}];
   h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">🏆 里程碑</div>';
   h+='<div class="ach-grid">';
@@ -3066,17 +3125,7 @@ VIEWS_home=function(){
     h+='<div class="ach'+(done?"":" locked")+'">'+(done?"":'<span class="lock">🔒</span>')+'<div class="ai">'+m.icon+'</div><div class="an">'+m.name+'</div><div class="ad">'+m.cur+'/'+m.tgt+'</div></div>';
   });
   h+='</div></div>';
-  /* 【6】我的仓库（入口卡，保留） */
-  var bagSum=bagSummary();
-  var bagPct=clamp(Math.round(bagSum.kinds/(bagSum.total||1)*100),0,100);
-  h+='<div class="card" style="margin-bottom:14px"><div class="sec-title">📦 我的仓库 <span class="st-sub">已收藏 '+bagSum.pieces+' 件 · '+bagSum.kinds+' 种</span></div>';
-  h+='<div class="row" style="gap:10px;margin-bottom:10px">'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--brand-d)">'+bagSum.pieces+'</div><div class="sl">📦 藏品件数</div></div>'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--purple)">'+bagSum.kinds+'</div><div class="sl">✨ 收集种类</div></div>'
-    +'<div class="stat" style="flex:1"><div class="sv" style="color:var(--green)">'+bagPct+'%</div><div class="sl">🗂️ 收集进度</div></div></div>';
-  h+='<div class="tiny muted" style="margin-bottom:10px">交通工具、玩具、奇趣收藏……用星星换来的宝贝都住在这里 🚗🧸✨</div>';
-  h+='<button class="btn primary block" data-nav="bag">📦 打开我的仓库</button></div>';
-  /* 【7】今日做题情况（放最后）：今日总数 / 正确 / 错题 / 正确率 / 今日所得星 */
+  /* 【8】今日做题情况（放最后）：今日总数 / 正确 / 错题 / 正确率 / 今日所得星 */
   h+='<div class="card" style="margin-bottom:14px">';
   h+='<div class="sec-title">📊 今日做题情况 <span class="st-sub">今日星星 +'+tStars+'⭐</span></div>';
   h+='<div class="statgrid five" style="margin-bottom:10px">'
@@ -3926,6 +3975,7 @@ var rewardTab="ach";
 VIEWS_rewards=function(){
   var p=S.profile;
   var h='<div class="sec-title">🎁 奖励中心 <span class="st-sub">累计 '+(p.starsEarnedTotal||0)+"⭐ · 今日 +"+(p.todayStars||0)+"⭐ · 实物奖励自设置日起算</span></div>";
+  h+='<button class="btn ghost block" data-nav="world" style="margin-bottom:10px">🗺️ 去世界旅行 →</button>';
   h+='<div class="tabbar" id="rTabs">'
     +[["ach","🏅 成就"],["shop","🛒 商城"],["prize","🎁 实物奖励"],["pet","🐾 宠物"],["rank","🏆 排行"]]
       .map(function(t){return '<button class="tb'+(rewardTab===t[0]?" on":"")+'" data-rt="'+t[0]+'">'+t[1]+"</button>"}).join("")+"</div>";
@@ -4035,15 +4085,32 @@ function rewardBody(){
     return ph;
   }
   if(rewardTab==="rank"){
-    var arr=RIVALS.map(function(r){return {name:r.name,points:r.points,emoji:r.emoji,me:false}});
-    arr.push({name:p.nickname+"（我）",points:p.totalPoints,emoji:"🙂",me:true});
-    arr.sort(function(a,b){return b.points-a.points});
-    return '<div class="card"><div class="sec-title">🏆 本地排行榜 <span class="st-sub">虚拟对手 · 不联网</span></div>'
-      +arr.map(function(r,i){
-        return '<div class="rank'+(r.me?" me":"")+'"><div class="rk">'+(i===0?"🥇":i===1?"🥈":i===2?"🥉":i+1)+'</div><div style="font-size:22px">'+r.emoji+'</div><div class="grow"><b class="small">'+esc(r.name)+"</b></div><b style='color:var(--brand-d)'>"+r.points+"</b></div>";
-      }).join("")+"</div>";
+    return rankBoardHtml({title:"🏆 本地排行榜",sub:"虚拟对手 · 不联网"});
   }
   return "";
+}
+/** 唯一榜单渲染源：首页与奖励页共用，读 S.profile.rankRivals + p.totalPoints。
+    @param {object} opts title/sub/style/viewAll 分别控制标题、副标题、卡片样式与「查看完整榜单」入口
+    @returns {string} 整卡 HTML */
+function rankBoardHtml(opts){
+  opts=opts||{};
+  var p=S.profile;
+  var rivals=Array.isArray(p.rankRivals)?p.rankRivals:defaultRankRivals();
+  var arr=rivals.map(function(r){return {name:r.name,points:r.points,emoji:r.emoji,me:false}});
+  arr.push({name:String(p.nickname||"")+"（我）",points:p.totalPoints||0,emoji:"🙂",me:true});
+  arr.sort(function(a,b){return b.points-a.points});
+  var h='<div class="card"'+(opts.style?' style="'+opts.style+'"':'')+'>'
+    +'<div class="sec-title">'+(opts.title||"🏆 排行榜")+' <span class="st-sub">'
+    +(opts.sub||"本地虚拟对手 · 不联网")+'</span></div>';
+  h+=arr.map(function(r,i){
+    return '<div class="rank'+(r.me?" me":"")+'"><div class="rk">'
+      +(i===0?"🥇":i===1?"🥈":i===2?"🥉":i+1)+'</div>'
+      +'<div style="font-size:22px">'+esc(r.emoji)+'</div>'
+      +'<div class="grow"><b class="small">'+esc(r.name)+'</b></div>'
+      +'<b style="color:var(--brand-d)">'+r.points+'</b></div>';
+  }).join("");
+  if(opts.viewAll)h+='<button class="btn ghost block" style="margin-top:10px" data-act="goRankBoard">查看完整榜单 →</button>';
+  return h+"</div>";
 }
 /* 商城单件卡片：收藏品显示已拥有数量，按钮文案沿用原有逻辑 */
 function shopItemHtml(it){
@@ -4431,6 +4498,7 @@ function fulfillRedeem(id){
   p.pendingRedeems.forEach(function(r){
     if(r.id===id&&r.status==="approved"){
       r.status="fulfilled";
+      r.fulfilledAt=Date.now();
       toast("已标记兑现「"+r.prizeName+"」，星星不扣减 ✅",true);
     }
   });
@@ -4751,7 +4819,7 @@ function applyImport(candidate){
    当前 tab 内控件由 bindParentBody() 在每次切换后重新绑定。 */
 var parentTab="quiz";
 var PARENT_TABS=[
-  ["quiz","📝 出题"],["stats","📊 统计"],["reward","🎁 实物奖品"],
+  ["quiz","📝 出题"],["stats","📊 统计"],["rank","🏆 排行榜"],["reward","🎁 实物奖品"],
   ["prize","🧸 虚拟奖品"],["review","✅ 审核"],["display","🎛 显示与声音"],["account","🔒 账号"],
   ["data","💾 数据"]
 ];
@@ -4862,8 +4930,14 @@ function parentReviewCard(){
           +'<button class="btn sm ghost" data-reject="'+r.id+'">拒绝</button></div>';
       }else if(r.status==="approved"){
         h+='<button class="btn sm primary" data-fulfill="'+r.id+'">标记兑现</button>';
+      }else if(r.status==="fulfilled"){
+        /* 老记录无 fulfilledAt 时不伪造时间，也不拿申请时间 r.ts 冒充 */
+        var ft=(typeof r.fulfilledAt==="number"&&isFinite(r.fulfilledAt)&&r.fulfilledAt>0)
+          ?formatExportTime(r.fulfilledAt):"";
+        h+='<span class="tiny muted"'+(ft?' title="兑现时间"':' title="老记录未记录兑现时间"')+'>'
+          +(ft||"—")+'</span>';
       }else{
-        h+='<span class="tiny muted">'+r.status+'</span>';
+        h+='<span class="tiny muted">'+esc(r.status)+'</span>';
       }
       h+='</div>';
     });
@@ -4888,6 +4962,71 @@ function parentReportCard(){
   h+='<div class="tiny muted" style="margin-top:8px">等级经验积分：'+p.totalPoints+' · 等级：Lv.'+p.level+'</div>';
   h+='</div>';
   return h;
+}
+/* 家长后台「🏆 排行榜」tab：逐行编辑对手名称/积分，头像只读，我的排名不可编辑。
+   与首页/奖励页共用 S.profile.rankRivals 数据源，保存后下次渲染即生效。 */
+function parentRankCard(){
+  var p=S.profile;
+  var list=Array.isArray(p.rankRivals)?p.rankRivals:defaultRankRivals();
+  var h='<div class="card"><div class="sec-title">🏆 排行榜 <span class="st-sub">本地虚拟对手 · 家长可编辑</span></div>';
+  h+='<div class="tiny muted" style="line-height:1.8;margin-bottom:10px">修改对手名称和积分后点「💾 保存排行榜」，首页与奖励页的榜单下次打开即显示新值。头像固定，不能编辑；「我」的积分由练习自动累计。</div>';
+  if(list.length){
+    list.forEach(function(r,i){
+      var rid=esc(String(r.id));
+      h+='<div class="item"><div class="ic-box" style="background:var(--brand-l);font-size:24px">'+esc(r.emoji)+'</div>'
+        +'<div class="grow"><div class="t1">第 '+(i+1)+' 名 · '+esc(r.name)+'</div>'
+        +'<div class="row wrap" style="gap:6px;margin-top:6px">'
+        +'<input type="text" id="rankName_'+rid+'" maxlength="12" value="'+esc(r.name)+'" aria-label="对手名称">'
+        +'<input type="number" id="rankPts_'+rid+'" min="0" max="999999" step="1" value="'+esc(String(r.points))+'" aria-label="对手积分" style="width:110px;flex:none">'
+        +'</div></div>'
+        +'<button class="btn sm ghost" data-delrank="'+rid+'">删除</button></div>';
+    });
+  }else{
+    h+='<div class="tiny muted">暂无对手，点下方按钮新增</div>';
+  }
+  h+='<div class="divider"></div>';
+  var full=list.length>=RIVAL_MAX;
+  h+='<button class="btn sm green block" data-act="addRival"'+(full?' disabled':'')+'>➕ 新增对手'
+    +(full?'（已达 '+RIVAL_MAX+' 名上限）':'')+'</button>';
+  h+='<button class="btn primary block" style="margin-top:8px" data-act="saveRankRivals">💾 保存排行榜</button>';
+  h+='<div class="tiny muted" style="margin-top:10px">名称 1-12 字 · 积分 0-999999 整数 · 最多 '+RIVAL_MAX+' 名对手；新增对手头像默认 ⭐。</div>';
+  h+='<div class="divider"></div><div class="tiny muted">我的排名：<b>'+esc(p.nickname)+'（我） · '+(p.totalPoints||0)+' 分</b>（不可编辑）</div>';
+  h+='</div>';
+  return h;
+}
+/** 新增对手：默认名「新对手」/0 分/⭐；达上限时 toast 兜底（按钮同时 disabled）。 */
+function addRankRival(){
+  var p=S.profile;
+  if(!Array.isArray(p.rankRivals))p.rankRivals=defaultRankRivals();
+  if(p.rankRivals.length>=RIVAL_MAX){toast("排行榜最多 "+RIVAL_MAX+" 名对手，无法继续新增");return}
+  p.rankRivals.push({id:"rv_"+Date.now(),name:"新对手",points:0,emoji:"⭐"});
+  save();toast("已新增对手，记得保存修改 ✅");
+  showParentPanel({keepScroll:true});
+}
+/** 按 id 删除对手（U-1：删除即重绘，其他行未保存的输入会丢失，与 addPrize 行为一致）。 */
+function removeRankRival(id){
+  var p=S.profile;
+  var list=Array.isArray(p.rankRivals)?p.rankRivals:defaultRankRivals();
+  p.rankRivals=list.filter(function(r){return String(r.id)!==String(id)});
+  save();toast("已删除对手 ✅");
+  showParentPanel({keepScroll:true});
+}
+/** 统一保存：先全量严格校验，任一非法整体拒绝且不写盘；保留输入框内容供修正。 */
+function saveRankRivals(){
+  var p=S.profile;
+  var list=Array.isArray(p.rankRivals)?p.rankRivals:defaultRankRivals();
+  var drafts=[];
+  for(var i=0;i<list.length;i++){
+    var rid=String(list[i].id);
+    var nameEl=document.getElementById("rankName_"+rid),ptsEl=document.getElementById("rankPts_"+rid);
+    var v=validateRankInput(nameEl?nameEl.value:"",ptsEl?ptsEl.value:"");
+    if(!v.ok){toast(v.reason+"（第 "+(i+1)+" 行）");return}
+    drafts.push(v);
+  }
+  drafts.forEach(function(v,i){list[i].name=v.name;list[i].points=v.points});
+  p.rankRivals=list;
+  save();toast("排行榜已保存 ✅");
+  showParentPanel({keepScroll:true});
 }
 function parentDisplayCard(){
   var p=S.profile;
@@ -4972,12 +5111,9 @@ function checkUpdate(){
    实物/虚拟归类：reward = 实物类（每日目标 / 每日奖品说明 / 每日实物奖品 / 累计星制实物奖品），
    prize = 虚拟类（仅虚拟物品定价）；兑换审核仍为独立 review tab，两类记录用「每日」标签区分。 */
 function parentBody(){
-  if(parentTab==="stats"){
-    /* 详细统计：复用 VIEWS_stats() 的完整内容（趋势图 / 分运算 / 薄弱知识点 / 每日统计 / 最近练习），
-       把独立页主标题换成「📊 详细统计」，再并入家长后台原来的「学习报告」简版卡。 */
-    var statsHtml=VIEWS_stats().replace(/^<div class="sec-title">📊 学习报告/,'<div class="sec-title">📊 详细统计');
-    return statsHtml+parentReportCard();
-  }
+  /* 统计 tab 只保留「学习概览」；完整详细统计仍在底部导航独立统计页，本处不调用 */
+  if(parentTab==="stats")return parentReportCard();
+  if(parentTab==="rank")return parentRankCard();
   if(parentTab==="reward"){
     return '<div class="tiny muted" style="margin-bottom:10px">当前每日目标：'+((S.profile&&S.profile.dailyGoal)||100)+' 题（在下方修改）</div>'
       +dailyGoalCardHtml()+parentDailyPrizeInfoCard()+parentDailyPrizeCard()
@@ -5075,6 +5211,16 @@ function bindDailyGoal(){
     S.profile.dailyGoal=v;save();toast("每日目标已设为 "+v+" 题 ✅");
   };
 }
+/* 排行榜 tab 显式绑定：家长后台绝不调用 bindCommon()，否则 data-act 会被 handleAct 覆盖导致保存失效 */
+function bindRankForm(){
+  var addBtn=document.querySelector('[data-act="addRival"]');
+  if(addBtn)addBtn.onclick=function(){addRankRival()};
+  var saveBtn=document.querySelector('[data-act="saveRankRivals"]');
+  if(saveBtn)saveBtn.onclick=function(){saveRankRivals()};
+  document.querySelectorAll("[data-delrank]").forEach(function(b){
+    b.onclick=function(){removeRankRival(b.getAttribute("data-delrank"))};
+  });
+}
 function bindPrizeForm(){
   var addBtn=document.querySelector('[data-act="addPrize"]');
   if(addBtn)addBtn.onclick=function(){
@@ -5134,12 +5280,12 @@ function bindParentBody(){
   if(parentTab==="quiz"){BIND.setup();return}
   if(parentTab==="reward"){bindDailyGoal();bindDailyPrizeForm();bindPrizeForm()}
   else if(parentTab==="prize"){bindShopPriceForm()}
+  else if(parentTab==="rank"){bindRankForm()}
   else if(parentTab==="review"){bindRedeemReview()}
   else if(parentTab==="display"){bindPrefSwitches()}
   else if(parentTab==="account"){bindChangePin();bindCheckUpdate();bindNickname()}
   else if(parentTab==="data"){bindDataTab()}
-  /* stats 页仅在「每日统计」行上有交互（data-day → 当日详情），其余为纯展示 */
-  if(parentTab==="stats")bindDayDetail();
+  /* stats tab 已精简为纯展示的学习概览；独立统计页的每日详情绑定仍由 BIND.stats 负责，本处不调用 */
   document.querySelectorAll("[data-nav]").forEach(function(b){
     if(!b.onclick)b.onclick=function(){go(b.getAttribute("data-nav"))};
   });
@@ -5410,6 +5556,9 @@ function handleAct(act,btn){
       go(curPage==="home"?"home":"rewards");toast("🍖 宠物吃饱了，成长值 +15");break;
     case "goPrizeCenter":
       rewardTab="prize";go("rewards");break;
+    /* 首页排行榜「查看完整榜单 →」：跳奖励页排行子 tab，与奖励页入口共用同一榜单 */
+    case "goRankBoard":
+      rewardTab="rank";go("rewards");break;
     case "addDailyPrize":
       /* 兜底：若将来家长后台改走 bindCommon()，data-act 仍可正确新增每日奖品 */
       addDailyPrizeFromForm();break;
