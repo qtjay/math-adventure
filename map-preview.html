@@ -3948,7 +3948,13 @@ function bindDayDetail(){
 
 /* ---------- 视图：奖励中心 ---------- */
 var rewardTab="shop";
+/* 展示层白名单：非法 tab（含已隐藏的 ach/pet、脏数据）一律回退到首个可见 tab */
+function activeRewardTab(){
+  if(rewardTab!=="shop"&&rewardTab!=="prize"&&rewardTab!=="rank")rewardTab="shop";
+  return rewardTab;
+}
 VIEWS_rewards=function(){
+  activeRewardTab();
   var p=S.profile;
   var h='<div class="sec-title">🎁 奖励中心 <span class="st-sub">累计 '+(p.starsEarnedTotal||0)+"⭐ · 今日 +"+(p.todayStars||0)+"⭐ · 实物奖励自设置日起算</span></div>";
   h+='<button class="btn ghost block" data-nav="world" style="margin-bottom:10px">🗺️ 去世界旅行 →</button>';
@@ -3959,6 +3965,7 @@ VIEWS_rewards=function(){
   return h;
 };
 function rewardBody(){
+  activeRewardTab();
   var p=S.profile;
   /* 成就墙 tab 已隐藏；p.achievements / ACHIEVEMENTS 数据仍保留 */
   if(rewardTab==="shop"){
