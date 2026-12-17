@@ -4048,15 +4048,21 @@ function rewardBody(){
   }
   return "";
 }
-/** 唯一榜单渲染源：首页与奖励页共用，读 S.profile.rankRivals + p.totalPoints。
-    @param {object} opts title/sub/style/viewAll 分别控制标题、副标题、卡片样式与「查看完整榜单」入口
-    @returns {string} 整卡 HTML */
+/** 排行榜「我」的积分口径：累计获得的总星星数（与统计页「累计星星」一致）。
+   老存档无字段/脏值回退 0；不改动 totalPoints（等级经验积分，仍用于等级/成就）。 */
+function myRankPoints(){
+  var p=S.profile||{},v=p.starsEarnedTotal;
+  return (typeof v==="number"&&isFinite(v))?Math.max(0,Math.floor(v)):0;
+}
+/** 唯一榜单渲染源：首页与奖励页共用，读 S.profile.rankRivals + myRankPoints()。
+   @param {object} opts title/sub/style/viewAll 分别控制标题、副标题、卡片样式与「查看完整榜单」入口
+   @returns {string} 整卡 HTML */
 function rankBoardHtml(opts){
   opts=opts||{};
   var p=S.profile;
   var rivals=Array.isArray(p.rankRivals)?p.rankRivals:defaultRankRivals();
   var arr=rivals.map(function(r){return {name:r.name,points:r.points,emoji:r.emoji,me:false}});
-  arr.push({name:String(p.nickname||"")+"（我）",points:p.totalPoints||0,emoji:"🙂",me:true});
+  arr.push({name:String(p.nickname||"")+"（我）",points:myRankPoints(),emoji:"🙂",me:true});
   arr.sort(function(a,b){return b.points-a.points});
   var h='<div class="card"'+(opts.style?' style="'+opts.style+'"':'')+'>'
     +'<div class="sec-title">'+(opts.title||"🏆 排行榜")+' <span class="st-sub">'
@@ -4949,7 +4955,7 @@ function parentRankCard(){
     +(full?'（已达 '+RIVAL_MAX+' 名上限）':'')+'</button>';
   h+='<button class="btn primary block" style="margin-top:8px" data-act="saveRankRivals">💾 保存排行榜</button>';
   h+='<div class="tiny muted" style="margin-top:10px">名称 1-12 字 · 积分 0-999999 整数 · 最多 '+RIVAL_MAX+' 名对手；新增对手头像默认 ⭐。</div>';
-  h+='<div class="divider"></div><div class="tiny muted">我的排名：<b>'+esc(p.nickname)+'（我） · '+(p.totalPoints||0)+' 分</b>（不可编辑）</div>';
+  h+='<div class="divider"></div><div class="tiny muted">我的排名：<b>'+esc(p.nickname)+'（我） · '+myRankPoints()+' ⭐</b>（不可编辑，取累计获得星）</div>';
   h+='</div>';
   return h;
 }
